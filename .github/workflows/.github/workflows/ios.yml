@@ -1,0 +1,49 @@
+name: Build unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: customer
+            name: "توصيله"
+            id: com.toseela.customer
+            url: "https://mo2448559-cell.github.io/jibli/app/"
+          - key: merchant
+            name: "توصيله تاجر"
+            id: com.toseela.merchant
+            url: "https://mo2448559-cell.github.io/jibli/merchant.html"
+          - key: driver
+            name: "توصيله سائق"
+            id: com.toseela.driver
+            url: "https://mo2448559-cell.github.io/jibli/driver.html"
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Create Capacitor iOS shell
+        run: |
+          mkdir shell && cd shell
+          npm init -y >/dev/null
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/ios@6 >/dev/null
+          mkdir www && echo '<html><body></body></html>' > www/index.html
+          cat > capacitor.config.json <<JSON
+          {"appId":"${{ matrix.id }}","appName":"${{ matrix.name }}","webDir":"www","server":{"url":"${{ matrix.url }}","cleartext":false},"ios":{"contentInset":"always"}}
+          JSON
+          npx cap add ios
+          npx cap sync ios
+      - name: Build without signing
+        run: |
+          cd shell/ios/App
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -25
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry ../../../toseela-${{ matrix.key }}-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toseela-${{ matrix.key }}-ipa
+          path: toseela-${{ matrix.key }}-unsigned.ipa
