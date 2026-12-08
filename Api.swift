@@ -36,7 +36,23 @@ struct Product: Decodable, Identifiable {
     let p: Double
     let old: Double?
     let img: String?
+    let stock: Int?
+    let cat: String?
 }
+struct TopProduct: Decodable, Identifiable {
+    let id: Int
+    let n: String
+    let p: Double
+    let img: String?
+    let s: String?
+}
+struct Promo: Decodable, Identifiable {
+    let id: Int
+    let title: String?
+    let image: String?
+    let store: String?
+}
+struct Offer: Identifiable { let id: Int; let store: String; let p: Product }
 final class Cart: ObservableObject {
     @Published var store = ""
     @Published var lines: [Int: (name: String, price: Double, qty: Int)] = [:]
