@@ -4,11 +4,13 @@ struct HomeView: View {
     @State private var cat = ""
     @State private var q = ""
     @State private var loading = true
+    @State private var path: [String] = []
     var cats: [String] { Array(Set(stores.compactMap { $0.category })).sorted() }
     var shown: [Store] {
         stores.filter { (cat.isEmpty || $0.category == cat) && (q.isEmpty || $0.store_name.contains(q)) }
     }
     var body: some View {
+        NavigationStack(path: $path) {
         ScrollView {
             VStack(spacing: 0) {
                 header
@@ -22,12 +24,15 @@ struct HomeView: View {
                     }
                     Text("المتاجر (\(shown.count))").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(40) }
-                    ForEach(shown) { s in StoreCard(s: s) }
+                    ForEach(shown) { s in NavigationLink(destination: StoreView(name: s.store_name)) { StoreCard(s: s) }.buttonStyle(.plain) }
                 }.padding(16)
             }
         }
         .background(Color.bg.ignoresSafeArea())
-        .task { await load() }
+        .navigationBarHidden(true)
+        .navigationDestination(for: String.self) { StoreView(name: $0) }
+        }
+        .task { await load(); if let s = UserDefaults.standard.string(forKey: "startStore") { path.append(s) } }
     }
     var header: some View {
         VStack(alignment: .leading, spacing: 4) {

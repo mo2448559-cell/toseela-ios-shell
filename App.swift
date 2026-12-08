@@ -1,9 +1,10 @@
 import SwiftUI
 @main
 struct ToseelaApp: App {
+    @StateObject private var cart = Cart()
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView().environmentObject(cart)
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.locale, Locale(identifier: "ar"))
         }
