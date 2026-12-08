@@ -20,7 +20,7 @@ jobs:
           xcodegen generate
       - name: Build for simulator
         run: |
-          xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E 'error:|BUILD' | head -30
+          xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1; mkdir -p shots; grep -E 'error:|BUILD' build.log | head -40 > shots/build.log
           ls build/Build/Products/Debug-iphonesimulator
       - name: Run in simulator and screenshot
         run: |
@@ -54,6 +54,7 @@ jobs:
           sleep 14
           xcrun simctl io $UDID screenshot shots/customer-offers.png
       - name: Publish screenshots to shots branch
+        if: always()
         run: |
           git config user.name "ci"; git config user.email "ci@example.invalid"
           git checkout -b shots
