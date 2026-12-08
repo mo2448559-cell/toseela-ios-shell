@@ -55,3 +55,44 @@ final class Cart: ObservableObject {
     }
 }
 func money(_ v: Double) -> String { (v == v.rounded() ? String(Int(v)) : String(format: "%.2f", v)) + " ر.س" }
+extension Api {
+    static func raw(_ name: String, _ body: [String: Any]) async throws -> Data {
+        var r = URLRequest(url: URL(string: base + name)!)
+        r.httpMethod = "POST"
+        r.setValue(key, forHTTPHeaderField: "apikey")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        if let h = resp as? HTTPURLResponse, h.statusCode >= 400 {
+            let m = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["message"] as? String
+            throw NSError(domain: "api", code: h.statusCode, userInfo: [NSLocalizedDescriptionKey: m ?? "تعذر الاتصال"])
+        }
+        return d
+    }
+}
+final class Session: ObservableObject {
+    @Published var token: String = UserDefaults.standard.string(forKey: "tok") ?? ""
+    @Published var name: String = UserDefaults.standard.string(forKey: "nm") ?? ""
+    var loggedIn: Bool { !token.isEmpty }
+    func login(phone: String, password: String) async throws {
+        let d = try await Api.raw("login", ["p_role": "customer", "p_phone": phone, "p_password": password])
+        var s = String(data: d, encoding: .utf8) ?? ""
+        if let o = try? JSONSerialization.jsonObject(with: d, options: .fragmentsAllowed) {
+            if let a = o as? [Any], let f = a.first { s = "\(f)" } else if let t = o as? String { s = t }
+        }
+        s = s.trimmingCharacters(in: CharacterSet(charactersIn: "\"\n "))
+        if s.isEmpty || s == "null" || s == "false" { throw NSError(domain: "api", code: 1, userInfo: [NSLocalizedDescriptionKey: "رقم الجوال أو كلمة المرور غير صحيحة"]) }
+        await MainActor.run { token = s; name = phone }
+        UserDefaults.standard.set(s, forKey: "tok"); UserDefaults.standard.set(phone, forKey: "nm")
+    }
+    func logout() { token = ""; name = ""; UserDefaults.standard.removeObject(forKey: "tok"); UserDefaults.standard.removeObject(forKey: "nm") }
+}
+struct OrderItem: Decodable { let n: String?; let q: Int? }
+struct Order: Decodable, Identifiable {
+    let id: Int
+    let store_name: String?
+    let status: String?
+    let total: Double?
+    let items: [OrderItem]?
+}
+let statusText: [String: String] = ["pending": "قيد المراجعة", "received": "تم الاستلام", "accepted": "المتجر يجهّز طلبك", "preparing": "المتجر يجهّز طلبك", "ready": "جاهز، بانتظار المندوب", "picked": "المندوب في الطريق إليك", "delivering": "المندوب في الطريق إليك", "delivered": "تم التوصيل", "cancelled": "ملغي", "canceled": "ملغي", "rejected": "مرفوض"]
