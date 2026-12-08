@@ -20,7 +20,7 @@ jobs:
           xcodegen generate
       - name: Build for simulator
         run: |
-          xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tail -40
+          xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E 'error:|BUILD' | head -30
           ls build/Build/Products/Debug-iphonesimulator
       - name: Run in simulator and screenshot
         run: |
