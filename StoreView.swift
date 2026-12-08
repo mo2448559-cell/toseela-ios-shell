@@ -2,35 +2,39 @@ import SwiftUI
 struct StoreView: View {
     let name: String
     @EnvironmentObject var cart: Cart
+    @Environment(\.dismiss) var dismiss
     @State private var prods: [Product] = []
     @State private var loading = true
     @State private var showCart = false
+    var groups: [(String, [Product])] {
+        var order: [String] = []
+        var map: [String: [Product]] = [:]
+        for p in prods {
+            let c = p.cat ?? ""
+            if map[c] == nil { order.append(c); map[c] = [] }
+            map[c]?.append(p)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
     var body: some View {
-        ZStack(alignment: .bottom) {
-            ScrollView {
-                VStack(spacing: 10) {
-                    if loading { ProgressView().padding(40) }
-                    ForEach(prods) { p in row(p) }
-                    Color.clear.frame(height: 90)
-                }.padding(16)
-            }
-            if cart.count > 0 && cart.store == name {
-                Button { showCart = true } label: {
-                    HStack {
-                        Text("عرض السلة (\(cart.count))").bold()
-                        Spacer()
-                        Text(money(cart.total)).bold()
+        VStack(spacing: 0) {
+            PageHeader(title: name, onBack: { dismiss() })
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if loading { ProgressView().frame(maxWidth: .infinity).padding(40) }
+                    ForEach(groups, id: \.0) { g in
+                        if g.0 != "" { Text(g.0).font(.tj(18, true)).foregroundColor(.ink).padding(.top, 8) }
+                        ForEach(g.1) { p in row(p) }
                     }
-                    .foregroundColor(.white).padding(16)
-                    .background(Color.brand).cornerRadius(18).padding(16)
-                }
+                    Color.clear.frame(height: 130)
+                }.padding(16)
             }
         }
         .background(Color.bg.ignoresSafeArea())
-        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(true)
         .sheet(isPresented: $showCart) { CartView().environmentObject(cart).environment(\.layoutDirection, .rightToLeft) }
         .task {
-            do { prods = try await Api.rpc("list_products3", ["p_store": name], as: [Product].self) } catch { print("prod error", error) }
+            if let r = try? await Api.rpc("list_products3", ["p_store": name], as: [Product].self) { prods = r }
             loading = false
             if UserDefaults.standard.bool(forKey: "addDemo"), let f = prods.first { cart.add(f, store: name); if prods.count > 1 { cart.add(prods[1], store: name) }; cart.add(f, store: name) }
             if UserDefaults.standard.bool(forKey: "showCart") { try? await Task.sleep(nanoseconds: 500_000_000); showCart = true }
@@ -38,36 +42,34 @@ struct StoreView: View {
     }
     func row(_ p: Product) -> some View {
         HStack(spacing: 12) {
-            Group {
-                if let u = dataImage(p.img) { Image(uiImage: u).resizable().scaledToFill() } else { Color.tint }
-            }.frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 12))
+            Img(src: p.img).frame(width: 74, height: 74).clipShape(RoundedRectangle(cornerRadius: 14))
             VStack(alignment: .leading, spacing: 3) {
-                Text(p.n).font(.subheadline.bold())
+                Text(p.n).font(.tj(16, true)).foregroundColor(.ink)
                 HStack(spacing: 6) {
-                    Text(money(p.p)).font(.subheadline.bold()).foregroundColor(.brand)
-                    if let o = p.old { Text(money(o)).font(.caption).strikethrough().foregroundColor(.muted) }
+                    if let o = p.old { Text(money(o)).font(.tj(12)).strikethrough().foregroundColor(.muted) }
+                    Text(money(p.p)).font(.tj(15, true)).foregroundColor(.brand)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let q = cart.lines[p.id]?.qty, cart.store == name {
-                HStack(spacing: 8) {
-                    stepBtn("minus") { cart.change(p.id, -1) }
-                    Text("\(q)").bold().frame(minWidth: 18)
+                HStack(spacing: 10) {
                     stepBtn("plus") { cart.change(p.id, 1) }
+                    Text("\(q)").font(.tj(16, true)).frame(minWidth: 20)
+                    stepBtn("minus") { cart.change(p.id, -1) }
                 }
             } else {
                 Button { cart.add(p, store: name) } label: {
-                    Text("إضافة").font(.footnote.bold()).foregroundColor(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 8).background(Color.brand).cornerRadius(10)
+                    Text("أضف").font(.tj(14, true)).foregroundColor(.white)
+                        .padding(.horizontal, 22).padding(.vertical, 10).background(Color.brand).clipShape(Capsule())
                 }
             }
         }
-        .padding(10).background(Color.white).cornerRadius(14)
+        .padding(10).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
         .shadow(color: Color.brandD.opacity(0.06), radius: 6, y: 3)
     }
     func stepBtn(_ icon: String, _ a: @escaping () -> Void) -> some View {
         Button(action: a) {
-            Image(systemName: icon).font(.footnote.bold()).foregroundColor(.brand)
-                .frame(width: 30, height: 30).background(Color.tint).cornerRadius(10)
+            Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundColor(.brand)
+                .frame(width: 34, height: 34).background(Color.tint).clipShape(RoundedRectangle(cornerRadius: 11))
         }
     }
 }
@@ -76,31 +78,48 @@ struct CartView: View {
     @Environment(\.dismiss) var dismiss
     var body: some View {
         VStack(spacing: 0) {
-            Text("سلتي").font(.title3.bold()).padding(.top, 20)
-            Text(cart.store).font(.footnote).foregroundColor(.muted)
-            if cart.lines.isEmpty { Spacer(); Text("السلة فارغة").foregroundColor(.muted); Spacer() }
-            else {
-                List {
+            PageHeader(title: cart.store.isEmpty ? "السلة" : "سلة " + cart.store, onBack: { dismiss() })
+            ScrollView {
+                VStack(spacing: 10) {
+                    if cart.lines.isEmpty { Text("السلة فارغة").font(.tj(15)).foregroundColor(.muted).padding(40) }
                     ForEach(cart.lines.keys.sorted(), id: \.self) { id in
-                        if let l = cart.lines[id] {
-                            HStack {
-                                Text(l.name).font(.subheadline)
-                                Spacer()
-                                Button { cart.change(id, -1) } label: { Image(systemName: "minus.circle").foregroundColor(.brand) }.buttonStyle(.plain)
-                                Text("\(l.qty)").bold().frame(minWidth: 20)
-                                Button { cart.change(id, 1) } label: { Image(systemName: "plus.circle").foregroundColor(.brand) }.buttonStyle(.plain)
-                                Text(money(l.price * Double(l.qty))).font(.subheadline.bold()).frame(minWidth: 70, alignment: .trailing)
-                            }
-                        }
+                        if let l = cart.lines[id] { line(id, l) }
                     }
-                }.listStyle(.plain)
-                HStack { Text("المجموع").bold(); Spacer(); Text(money(cart.total)).bold().foregroundColor(.brand) }.padding(16)
-                Text("رسوم التوصيل تُحسب عند إتمام الطلب").font(.caption).foregroundColor(.muted)
-                Button { } label: {
-                    Text("متابعة الطلب (يتطلب تسجيل الدخول)").bold().frame(maxWidth: .infinity).padding(14)
-                        .background(Color.brand).foregroundColor(.white).cornerRadius(14)
+                    if !cart.lines.isEmpty { summary }
                 }.padding(16)
             }
-        }.background(Color.bg.ignoresSafeArea())
+        }
+        .background(Color.bg.ignoresSafeArea())
+    }
+    func line(_ id: Int, _ l: (name: String, price: Double, qty: Int)) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(l.name).font(.tj(16, true)).foregroundColor(.ink)
+                Text(money(l.price)).font(.tj(14, true)).foregroundColor(.brand)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) {
+                Button { cart.change(id, 1) } label: { sb("plus") }
+                Text("\(l.qty)").font(.tj(16, true)).frame(minWidth: 20)
+                Button { cart.change(id, -1) } label: { sb("minus") }
+            }
+        }
+        .padding(14).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+    func sb(_ icon: String) -> some View {
+        Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundColor(.brand)
+            .frame(width: 34, height: 34).background(Color.tint).clipShape(RoundedRectangle(cornerRadius: 11))
+    }
+    var summary: some View {
+        VStack(spacing: 14) {
+            VStack(spacing: 10) {
+                HStack { Text("المجموع الفرعي").font(.tj(15)); Spacer(); Text(money(cart.total)).font(.tj(15)) }
+                Text("سجّل دخولك عند إكمال الطلب لاختيار العنوان وحساب التوصيل").font(.tj(13)).foregroundColor(.muted).multilineTextAlignment(.center)
+            }
+            .padding(16).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
+            Button { } label: {
+                Text("متابعة وإكمال الطلب").font(.tj(17, true)).foregroundColor(.white)
+                    .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
+            }
+        }.padding(.top, 8)
     }
 }
