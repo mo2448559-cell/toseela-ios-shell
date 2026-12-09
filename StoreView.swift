@@ -26,7 +26,7 @@ struct StoreView: View {
                         if g.0 != "" { Text(g.0).font(.tj(18, true)).foregroundColor(.ink).padding(.top, 8) }
                         ForEach(g.1) { p in row(p) }
                     }
-                    Color.clear.frame(height: 130)
+                    Color.clear.frame(height: cart.count > 0 ? 200 : 130)
                 }.padding(16)
             }
         }
