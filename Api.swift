@@ -103,6 +103,18 @@ final class Session: ObservableObject {
         await MainActor.run { token = s; name = phone }
         UserDefaults.standard.set(s, forKey: "tok"); UserDefaults.standard.set(phone, forKey: "nm")
     }
+    func signup(name n: String, phone p: String, password w: String, address a: String, email e: String) async throws {
+        let d = try await Api.raw("signup_customer", ["p_name": n, "p_phone": p, "p_password": w, "p_address": a, "p_email": e.isEmpty ? NSNull() : e])
+        var s = ""
+        if let o = try? JSONSerialization.jsonObject(with: d, options: .fragmentsAllowed) {
+            if let arr = o as? [Any], let t = arr.first as? String { s = t }
+            else if let t = o as? String { s = t }
+        }
+        s = s.trimmingCharacters(in: CharacterSet(charactersIn: "\"\n "))
+        if s.isEmpty || s == "null" || s == "true" { throw NSError(domain: "api", code: 2, userInfo: [NSLocalizedDescriptionKey: "تعذر إنشاء الحساب، حاول مرة أخرى"]) }
+        await MainActor.run { token = s; name = n }
+        UserDefaults.standard.set(s, forKey: "tok"); UserDefaults.standard.set(n, forKey: "nm")
+    }
     func logout() { token = ""; name = ""; UserDefaults.standard.removeObject(forKey: "tok"); UserDefaults.standard.removeObject(forKey: "nm") }
 }
 struct OrderItem: Decodable { let n: String?; let q: Int? }

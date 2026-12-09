@@ -5,43 +5,73 @@ struct LoginView: View {
     var note = "أنت تتصفح كضيف. سجّل دخولك لمتابعة طلباتك وإدارة عناوينك."
     @State private var phone = ""
     @State private var pass = ""
+    @State private var name = ""
+    @State private var addr = ""
+    @State private var email = ""
     @State private var err = ""
     @State private var busy = false
     @State private var form = false
+    @State private var signup = false
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: title)
-            VStack(spacing: 14) {
-                if !form {
-                    Text(note).font(.tj(14)).foregroundColor(.muted).multilineTextAlignment(.center).padding(.top, 30)
-                    Button { form = true } label: {
-                        Text("دخول / تسجيل").font(.tj(17, true)).foregroundColor(.white)
-                            .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
-                    }.padding(.top, 10)
-                } else {
-                    field("رقم الجوال", $phone, secure: false).padding(.top, 20)
-                    field("كلمة المرور", $pass, secure: true)
-                    if !err.isEmpty { Text(err).font(.tj(13)).foregroundColor(.red) }
-                    Button {
-                        busy = true; err = ""
-                        Task {
-                            do { try await session.login(phone: phone, password: pass) } catch { err = error.localizedDescription }
-                            busy = false
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    if !form {
+                        Text(note).font(.tj(14)).foregroundColor(.muted).multilineTextAlignment(.center).padding(.top, 30)
+                        Button { form = true } label: {
+                            Text("دخول / تسجيل").font(.tj(17, true)).foregroundColor(.white)
+                                .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
+                        }.padding(.top, 10)
+                    } else {
+                        if signup { field("الاسم", $name, kb: .default).padding(.top, 20) }
+                        field("رقم الجوال", $phone).padding(.top, signup ? 0 : 20)
+                        field(signup ? "كلمة المرور (6 أحرف على الأقل)" : "كلمة المرور", $pass, secure: true)
+                        if signup {
+                            field("العنوان", $addr, kb: .default)
+                            field("البريد (اختياري)", $email, kb: .emailAddress)
                         }
-                    } label: {
-                        Text(busy ? "..." : "دخول").font(.tj(17, true)).foregroundColor(.white)
-                            .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
-                    }.disabled(busy || phone.isEmpty || pass.isEmpty)
-                }
-                Spacer()
-            }.padding(16)
+                        if !err.isEmpty { Text(err).font(.tj(13)).foregroundColor(.red) }
+                        Button { submit() } label: {
+                            Text(busy ? "..." : (signup ? "إنشاء" : "دخول")).font(.tj(17, true)).foregroundColor(.white)
+                                .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
+                        }.disabled(busy || phone.isEmpty || pass.isEmpty)
+                        Button { signup.toggle(); err = "" } label: {
+                            Text(signup ? "لديك حساب؟ تسجيل الدخول" : "ليس لديك حساب؟ إنشاء حساب جديد").font(.tj(14)).foregroundColor(.brand)
+                        }
+                    }
+                    Spacer()
+                }.padding(16)
+            }
         }
         .background(Color.bg.ignoresSafeArea())
-        .onAppear { if UserDefaults.standard.bool(forKey: "showForm") { form = true } }
+        .onAppear {
+            if UserDefaults.standard.bool(forKey: "showForm") { form = true }
+            if UserDefaults.standard.bool(forKey: "demoSignup") { form = true; signup = true }
+        }
     }
-    @ViewBuilder func field(_ ph: String, _ b: Binding<String>, secure: Bool) -> some View {
+    func submit() {
+        busy = true; err = ""
+        let ph = phone.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "-", with: "")
+        Task {
+            if signup {
+                let n = name.trimmingCharacters(in: .whitespaces), a = addr.trimmingCharacters(in: .whitespaces)
+                if n.isEmpty || a.isEmpty { err = "الرجاء تعبئة كل الحقول" }
+                else if ph.range(of: "^\\+?\\d{8,15}$", options: .regularExpression) == nil { err = "رقم الجوال غير صحيح" }
+                else if pass.count < 6 { err = "كلمة المرور 6 أحرف على الأقل" }
+                else {
+                    do { try await session.signup(name: n, phone: ph, password: pass, address: a, email: email.trimmingCharacters(in: .whitespaces)) }
+                    catch { let m = error.localizedDescription; err = m.range(of: "phone exists", options: .caseInsensitive) != nil ? "رقم الجوال مسجّل بالفعل، سجّل دخولك" : m }
+                }
+            } else {
+                do { try await session.login(phone: ph, password: pass) } catch { err = error.localizedDescription }
+            }
+            busy = false
+        }
+    }
+    @ViewBuilder func field(_ ph: String, _ b: Binding<String>, secure: Bool = false, kb: UIKeyboardType = .phonePad) -> some View {
         Group {
-            if secure { SecureField(ph, text: b) } else { TextField(ph, text: b).keyboardType(.phonePad) }
+            if secure { SecureField(ph, text: b) } else { TextField(ph, text: b).keyboardType(kb) }
         }
         .font(.tj(16)).padding(16).background(Color.white).cornerRadius(16)
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.line))
