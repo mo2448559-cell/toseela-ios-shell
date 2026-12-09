@@ -61,6 +61,14 @@ jobs:
           xcrun simctl launch $UDID com.toseela.customer -tab 2 -demoTrack 1
           sleep 12
           xcrun simctl io $UDID screenshot shots/customer-track.png
+      - name: Build unsigned device IPA
+        run: |
+          xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Release -sdk iphoneos -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build-device.log 2>&1 || true
+          grep -E 'error:|BUILD' build-device.log | head -40 > shots/build-device.log
+          mkdir -p Payload && rm -rf Payload/Toseela.app
+          cp -R build-device/Build/Products/Release-iphoneos/Toseela.app Payload/
+          rm -f Toseela.ipa && zip -ry Toseela.ipa Payload
+          ls -la Toseela.ipa
       - name: Publish screenshots to shots branch
         if: always()
         run: |
@@ -69,3 +77,10 @@ jobs:
           git add -f shots
           git commit -m "simulator screenshots $GITHUB_SHA"
           git push -f origin shots
+      - name: Upload unsigned IPA artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toseela-unsigned-ipa
+          path: Toseela.ipa
+          if-no-files-found: warn
