@@ -65,6 +65,14 @@ jobs:
           xcrun simctl launch $UDID com.toseela.customer -tab 2 -demoTrack 1
           sleep 12
           xcrun simctl io $UDID screenshot shots/customer-track.png
+          xcrun simctl terminate $UDID com.toseela.customer
+          xcrun simctl launch $UDID com.toseela.customer -demoCities 1
+          sleep 12
+          xcrun simctl io $UDID screenshot shots/customer-cities.png
+          xcrun simctl terminate $UDID com.toseela.customer
+          xcrun simctl launch $UDID com.toseela.customer -startStore "أسواق الندى" -addDemo 1 -showCart 1 -demoCheckout 1 -demoAddrSave 1
+          sleep 14
+          xcrun simctl io $UDID screenshot shots/customer-addrsave.png
       - name: Build unsigned device IPA
         run: |
           xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Release -sdk iphoneos -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build-device.log 2>&1 || true
