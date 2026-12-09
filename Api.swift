@@ -92,9 +92,11 @@ final class Session: ObservableObject {
     var loggedIn: Bool { !token.isEmpty }
     func login(phone: String, password: String) async throws {
         let d = try await Api.raw("login", ["p_role": "customer", "p_phone": phone, "p_password": password])
-        var s = String(data: d, encoding: .utf8) ?? ""
+        var s = ""
         if let o = try? JSONSerialization.jsonObject(with: d, options: .fragmentsAllowed) {
-            if let a = o as? [Any], let f = a.first { s = "\(f)" } else if let t = o as? String { s = t }
+            if let a = o as? [[String: Any]], let t = a.first?["token"] as? String { s = t }
+            else if let m = o as? [String: Any], let t = m["token"] as? String { s = t }
+            else if let t = o as? String { s = t }
         }
         s = s.trimmingCharacters(in: CharacterSet(charactersIn: "\"\n "))
         if s.isEmpty || s == "null" || s == "false" { throw NSError(domain: "api", code: 1, userInfo: [NSLocalizedDescriptionKey: "رقم الجوال أو كلمة المرور غير صحيحة"]) }

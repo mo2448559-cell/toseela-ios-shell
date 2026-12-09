@@ -77,7 +77,9 @@ struct CartView: View {
     @EnvironmentObject var cart: Cart
     @Environment(\.dismiss) var dismiss
     var body: some View {
-        NavigationStack { cartBody }
+        NavigationStack {
+            if UserDefaults.standard.bool(forKey: "demoCheckout") { CheckoutView(onDone: { dismiss() }) } else { cartBody }
+        }
     }
     var cartBody: some View {
         VStack(spacing: 0) {

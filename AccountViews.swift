@@ -53,7 +53,8 @@ struct OrdersView: View {
     @State private var loading = true
     @State private var msg = ""
     var body: some View {
-        if !session.loggedIn { LoginView(title: "طلباتي", note: "سجّل دخولك لمتابعة طلباتك.") } else {
+        if UserDefaults.standard.bool(forKey: "demoTrack") { TrackView(id: 1234, store: "أسواق الندى") }
+        else if !session.loggedIn { LoginView(title: "طلباتي", note: "سجّل دخولك لمتابعة طلباتك.") } else {
             NavigationStack { ordersBody }
         }
     }

@@ -122,6 +122,11 @@ struct CheckoutView: View {
         }.padding(20)
     }
     func loadAddrs() async {
+        if UserDefaults.standard.bool(forKey: "demoCheckout") {
+            addrs = [Addr(id: 9, label: "TEST", address: "test addr", lat: 24.7, lon: 46.7)]
+            sel = addrs.first
+            return
+        }
         guard let d = try? await Api.raw("list_addresses", ["p_token": session.token]),
               let arr = jsonAny(d) as? [[String: Any]] else { return }
         var out: [Addr] = []
@@ -134,6 +139,7 @@ struct CheckoutView: View {
     }
     func quote() async {
         fee = nil; quoteMsg = ""
+        if UserDefaults.standard.bool(forKey: "demoCheckout") { fee = 9.04; return }
         guard let s = sel, !cart.store.isEmpty else { return }
         do {
             let d = try await Api.raw("quote_delivery", ["p_token": session.token, "p_store": cart.store, "p_sub": cart.total, "p_lat": s.lat, "p_lng": s.lon, "p_road_km": NSNull()])
@@ -222,6 +228,13 @@ struct TrackView: View {
         }
     }
     func load() async {
+        if UserDefaults.standard.bool(forKey: "demoTrack") {
+            status = "picked"; driver = "سائق التجربة"; loaded = true
+            let c = CLLocationCoordinate2D(latitude: 24.7136, longitude: 46.6753)
+            pin = Pin(c: c)
+            region = MKCoordinateRegion(center: c, span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02))
+            return
+        }
         guard let d = try? await Api.raw("track_order2", ["p_token": session.token, "p_order": id]) else { return }
         var o = jsonAny(d) as? [String: Any]
         if o == nil, let a = jsonAny(d) as? [[String: Any]] { o = a.first }
