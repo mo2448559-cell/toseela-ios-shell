@@ -13,6 +13,7 @@ targets:
       properties:
         CFBundleDisplayName: "توصيله"
         UILaunchScreen: {}
+        NSLocationWhenInUseUsageDescription: "لتحديد عنوان التوصيل"
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIAppFonts: [tajawal_regular.ttf, tajawal_bold.ttf, tajawal_medium.ttf]
     settings:

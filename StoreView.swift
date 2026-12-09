@@ -77,6 +77,9 @@ struct CartView: View {
     @EnvironmentObject var cart: Cart
     @Environment(\.dismiss) var dismiss
     var body: some View {
+        NavigationStack { cartBody }
+    }
+    var cartBody: some View {
         VStack(spacing: 0) {
             PageHeader(title: cart.store.isEmpty ? "السلة" : "سلة " + cart.store, onBack: { dismiss() })
             ScrollView {
@@ -90,6 +93,7 @@ struct CartView: View {
             }
         }
         .background(Color.bg.ignoresSafeArea())
+        .navigationBarHidden(true)
     }
     func line(_ id: Int, _ l: (name: String, price: Double, qty: Int)) -> some View {
         HStack(spacing: 10) {
@@ -116,7 +120,7 @@ struct CartView: View {
                 Text("سجّل دخولك عند إكمال الطلب لاختيار العنوان وحساب التوصيل").font(.tj(13)).foregroundColor(.muted).multilineTextAlignment(.center)
             }
             .padding(16).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
-            Button { } label: {
+            NavigationLink(destination: Gate(onDone: { dismiss() })) {
                 Text("متابعة وإكمال الطلب").font(.tj(17, true)).foregroundColor(.white)
                     .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
             }

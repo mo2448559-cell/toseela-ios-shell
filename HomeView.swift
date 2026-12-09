@@ -130,10 +130,10 @@ struct Carousel: View {
                         Img(src: p.image).frame(maxWidth: .infinity).frame(height: 280).clipped()
                         LinearGradient(colors: [.clear, Color.black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(p.title ?? "").font(.tj(20, true)).foregroundColor(.white).multilineTextAlignment(.leading)
+                            Text(p.title ?? "").font(.tj(20, true)).foregroundColor(.white).multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             Text("اطلب الآن").font(.tj(13, true)).foregroundColor(.brandD)
                                 .padding(.horizontal, 18).padding(.vertical, 8).background(Color.white).clipShape(Capsule())
-                        }.padding(18)
+                        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 26)).tag(i)
                     .onTapGesture { go(p.store) }

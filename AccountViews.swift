@@ -54,18 +54,26 @@ struct OrdersView: View {
     @State private var msg = ""
     var body: some View {
         if !session.loggedIn { LoginView(title: "طلباتي", note: "سجّل دخولك لمتابعة طلباتك.") } else {
+            NavigationStack { ordersBody }
+        }
+    }
+    var ordersBody: some View {
+        Group {
             VStack(spacing: 0) {
                 PageHeader(title: "طلباتي")
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 10) {
                         if loading { ProgressView().padding(30) }
                         if !msg.isEmpty { Text(msg).font(.tj(14)).foregroundColor(.muted).padding(30) }
-                        ForEach(rows) { r in orderCard(r) }
+                        ForEach(rows) { r in
+                            NavigationLink(destination: TrackView(id: r.id, store: r.store_name ?? "")) { orderCard(r) }.buttonStyle(.plain)
+                        }
                         Color.clear.frame(height: 120)
                     }.padding(16)
                 }
             }
             .background(Color.bg.ignoresSafeArea())
+            .navigationBarHidden(true)
             .task {
                 do { rows = try await Api.rpc("my_orders3", ["p_token": session.token], as: [Order].self); if rows.isEmpty { msg = "لا توجد طلبات بعد" } }
                 catch { msg = "تعذر تحميل الطلبات" }

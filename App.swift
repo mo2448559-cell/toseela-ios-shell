@@ -21,6 +21,7 @@ let navItems: [NavItem] = [
 ]
 struct RootView: View {
     @EnvironmentObject var cart: Cart
+    @EnvironmentObject var session: Session
     @State private var tab = UserDefaults.standard.integer(forKey: "tab")
     @State private var showCart = false
     var body: some View {
@@ -31,7 +32,7 @@ struct RootView: View {
             NavBar(tab: $tab)
         }
         .sheet(isPresented: $showCart) {
-            CartView().environmentObject(cart).environment(\.layoutDirection, .rightToLeft)
+            CartView().environmentObject(cart).environmentObject(session).environment(\.layoutDirection, .rightToLeft)
         }
     }
     @ViewBuilder var content: some View {
