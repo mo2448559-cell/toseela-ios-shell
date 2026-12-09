@@ -53,6 +53,14 @@ jobs:
           xcrun simctl launch $UDID com.toseela.customer -tab 3
           sleep 14
           xcrun simctl io $UDID screenshot shots/customer-offers.png
+          xcrun simctl terminate $UDID com.toseela.customer
+          xcrun simctl launch $UDID com.toseela.customer -startStore "أسواق الندى" -addDemo 1 -showCart 1 -demoCheckout 1
+          sleep 14
+          xcrun simctl io $UDID screenshot shots/customer-checkout.png
+          xcrun simctl terminate $UDID com.toseela.customer
+          xcrun simctl launch $UDID com.toseela.customer -tab 2 -demoTrack 1
+          sleep 12
+          xcrun simctl io $UDID screenshot shots/customer-track.png
       - name: Publish screenshots to shots branch
         if: always()
         run: |
