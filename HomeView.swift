@@ -22,11 +22,16 @@ final class HomeModel: ObservableObject {
         offers = out
     }
 }
+struct City: Decodable, Identifiable { let id: Int; let name: String; let lat: Double?; let lng: Double? }
 struct HomeView: View {
     var goStores: () -> Void
     var goOffers: () -> Void
     @EnvironmentObject var cart: Cart
+    @EnvironmentObject var session: Session
     @StateObject private var m = HomeModel()
+    @State private var city = UserDefaults.standard.string(forKey: "city") ?? "الرياض"
+    @State private var cities: [City] = []
+    @State private var showCities = false
     @State private var cat = ""
     @State private var q = ""
     @State private var path: [String] = []
@@ -38,7 +43,12 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     HomeHeader(q: $q)
                     VStack(alignment: .leading, spacing: 18) {
-                        Text("أهلاً ضيف").font(.tj(14)).foregroundColor(.muted).frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("أهلاً " + (session.name.isEmpty ? "ضيف" : session.name)).font(.tj(14)).foregroundColor(.muted)
+                            Button { showCities = true } label: {
+                                Text("الموقع الحالي · " + city + " ▾").font(.tj(13, true)).foregroundColor(.brand)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                         if !m.promos.isEmpty { Carousel(promos: m.promos) { s in if let s = s, s != "" { path.append(s) } } }
                         if !m.top.isEmpty { topSection }
                         catSection
@@ -52,7 +62,31 @@ struct HomeView: View {
             .navigationBarHidden(true)
             .navigationDestination(for: String.self) { StoreView(name: $0) }
         }
-        .task { await m.load(); if let s = UserDefaults.standard.string(forKey: "startStore") { path.append(s) } }
+        .task { await m.load(); if let s = UserDefaults.standard.string(forKey: "startStore") { path.append(s) }; if UserDefaults.standard.bool(forKey: "demoCities") { showCities = true } }
+        .sheet(isPresented: $showCities) {
+            VStack(spacing: 0) {
+                Text("اختر مدينتك").font(.tj(18, true)).foregroundColor(.ink).padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(cities) { c in
+                            Button { city = c.name; UserDefaults.standard.set(c.name, forKey: "city"); showCities = false } label: {
+                                HStack {
+                                    Text(c.name).font(.tj(16, c.name == city)).foregroundColor(.ink)
+                                    Spacer()
+                                    if c.name == city { Image(systemName: "checkmark").foregroundColor(.brand) }
+                                }
+                                .padding(14).background(c.name == city ? Color.tint : Color.white).clipShape(RoundedRectangle(cornerRadius: 14))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(c.name == city ? Color.brand : Color.line))
+                            }
+                        }
+                    }.padding(.horizontal, 16)
+                }
+            }
+            .background(Color.bg.ignoresSafeArea())
+            .environment(\.layoutDirection, .rightToLeft)
+            .presentationDetents([.medium])
+            .task { if let r = try? await Api.rpc("list_cities2", as: [City].self) { cities = r } }
+        }
     }
     var topSection: some View {
         VStack(alignment: .leading, spacing: 10) {

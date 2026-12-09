@@ -48,6 +48,9 @@ struct CheckoutView: View {
     @State private var err = ""
     @State private var busy = false
     @State private var placed: Int? = nil
+    @State private var showSaveAddr = false
+    @State private var saveLabel = ""
+    @State private var saveAddrText = ""
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "إتمام الطلب", onBack: { dismiss() })
@@ -56,6 +59,30 @@ struct CheckoutView: View {
         .background(Color.bg.ignoresSafeArea())
         .navigationBarHidden(true)
         .task { await loadAddrs() }
+        .task {
+            if UserDefaults.standard.bool(forKey: "demoAddrSave") {
+                sel = Addr(id: 0, label: "موقعي الحالي", address: "إحداثيات 24.71000, 46.67000", lat: 24.71, lon: 46.67)
+                saveLabel = "المنزل"; saveAddrText = "حي الاختبار، شارع 10"
+                showSaveAddr = true
+            }
+        }
+        .sheet(isPresented: $showSaveAddr) {
+            VStack(spacing: 14) {
+                Text("حفظ العنوان").font(.tj(18, true)).foregroundColor(.ink).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)
+                TextField("اسم العنوان (مثل: المنزل)", text: $saveLabel).font(.tj(16)).padding(14).background(Color.white).cornerRadius(14)
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.line))
+                TextField("وصف العنوان", text: $saveAddrText).font(.tj(16)).padding(14).background(Color.white).cornerRadius(14)
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.line))
+                Button { Task { await saveAddr() } } label: {
+                    Text("حفظ").font(.tj(17, true)).foregroundColor(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 15).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 16))
+                }.disabled(saveLabel.trimmingCharacters(in: .whitespaces).isEmpty || saveAddrText.trimmingCharacters(in: .whitespaces).isEmpty)
+                Spacer()
+            }.padding(20)
+            .background(Color.bg.ignoresSafeArea())
+            .environment(\.layoutDirection, .rightToLeft)
+            .presentationDetents([.medium])
+        }
         .task(id: sel?.id ?? -1) { await quote() }
         .onReceive(loc.$coord) { c in
             if let c = c {
@@ -69,6 +96,13 @@ struct CheckoutView: View {
                 Text("عنوان التوصيل").font(.tj(18, true)).foregroundColor(.ink)
                 ForEach(addrs) { a in addrRow(a) }
                 if let s = sel, s.id == 0 { addrRow(s) }
+                if sel?.id == 0 {
+                    Button { saveAddrText = sel?.address ?? ""; showSaveAddr = true } label: {
+                        Text("حفظ هذا الموقع كعنوان").font(.tj(14, true)).foregroundColor(.brand)
+                            .frame(maxWidth: .infinity).padding(.vertical, 12).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.brand))
+                    }
+                }
                 Button { loc.ask() } label: {
                     Text("استخدم موقعي الحالي").font(.tj(15, true)).foregroundColor(.brand)
                         .frame(maxWidth: .infinity).padding(.vertical, 14).background(Color.tint).clipShape(RoundedRectangle(cornerRadius: 16))
@@ -136,6 +170,18 @@ struct CheckoutView: View {
         }
         addrs = out
         if sel == nil { sel = out.first }
+    }
+    func saveAddr() async {
+        guard let cur = sel, cur.id == 0 else { return }
+        let lbl = saveLabel.trimmingCharacters(in: .whitespaces)
+        let adr = saveAddrText.trimmingCharacters(in: .whitespaces)
+        if lbl.isEmpty || adr.isEmpty { return }
+        let d = try? await Api.raw("save_address", ["p_token": session.token, "p_id": NSNull(), "p_label": lbl, "p_address": adr, "p_lat": cur.lat, "p_lon": cur.lon])
+        if d != nil {
+            saveLabel = ""; saveAddrText = ""; showSaveAddr = false
+            sel = nil
+            await loadAddrs()
+        }
     }
     func quote() async {
         fee = nil; quoteMsg = ""
