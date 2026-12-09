@@ -46,6 +46,10 @@ jobs:
           sleep 10
           xcrun simctl io $UDID screenshot shots/customer-login.png
           xcrun simctl terminate $UDID com.toseela.customer
+          xcrun simctl launch $UDID com.toseela.customer -tab 4 -demoSignup 1
+          sleep 10
+          xcrun simctl io $UDID screenshot shots/customer-signup.png
+          xcrun simctl terminate $UDID com.toseela.customer
           xcrun simctl launch $UDID com.toseela.customer -tab 1
           sleep 12
           xcrun simctl io $UDID screenshot shots/customer-stores.png
