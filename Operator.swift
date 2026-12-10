@@ -11,7 +11,7 @@ private enum OperatorRole: String {
     static let current: Self = .merchant
     #endif
     var title: String { self == .merchant ? "توصيله للتجّار" : "توصيله للسائقين" }
-    var ordersRPC: String { self == .merchant ? "merchant_orders3" : "list_orders3" }
+    var ordersRPC: String { self == .merchant ? "merchant_orders3" : "driver_orders_scoped_v1" }
 }
 
 private enum OperatorKeychain {
@@ -67,9 +67,10 @@ private struct OperatorOrder: Decodable, Identifiable {
     let picked_up_at: String?
     let payout: Double?
     var closed: Bool { ["cancelled", "canceled", "rejected", "delivered"].contains(status) }
+    var isNew: Bool { ["received", "pending", "new"].contains(status) }
     var statusLabel: String {
         switch status {
-        case "received", "pending": return "جديد"
+        case "received", "pending", "new": return "جديد"
         case "preparing": return "قيد التحضير"
         case "ready": return "جاهز للاستلام"
         case "on_way", "on_the_way": return "مع السائق"
@@ -87,6 +88,8 @@ private struct OperatorProduct: Decodable, Identifiable {
     let stock: Int?
     let active: Bool?
     let image: String?
+    let old_price: Double?
+    let pcat: String?
 }
 private struct OperatorMetric: Decodable { let n: Int; let sales: Double?; let pay: Double? }
 private struct OperatorReport: Decodable { let store: String?; let today: OperatorMetric?; let week: OperatorMetric? }
@@ -102,7 +105,23 @@ private struct OperatorAnnouncement: Decodable, Identifiable {
         return parser.date(from: at)?.addingTimeInterval(172_800)
     }
 }
+private struct MerchantSettings: Decodable {
+    let open_from: String?
+    let open_to: String?
+    let closed: Bool
+    let busy: Bool
+    let min_order: Double?
+    let zone_km: Double?
+}
 private struct OperatorOffer: Decodable { let order_id: Int }
+private struct DriverStatement: Decodable {
+    struct Entry: Decodable, Identifiable { let id: Int; let store: String?; let payout: Double? }
+    let balance: Double
+    let earned: Double
+    let pending: Double
+    let withdrawn: Double
+    let orders: [Entry]
+}
 
 @MainActor private final class OperatorModel: ObservableObject {
     let role = OperatorRole.current
@@ -110,10 +129,14 @@ private struct OperatorOffer: Decodable { let order_id: Int }
     @Published var orders: [OperatorOrder] = []
     @Published var products: [OperatorProduct] = []
     @Published var report: OperatorReport?
+    @Published var statement: DriverStatement?
+    @Published var merchantSettings: MerchantSettings?
     @Published var announcement: OperatorAnnouncement?
     @Published var offerID: Int?
     @Published var online = false
+    @Published var resting = false
     @Published var working = false
+    @Published var ordersAvailable = false
     @Published var error: String?
     @Published var loading = false
     var active: OperatorOrder? {
@@ -121,7 +144,28 @@ private struct OperatorOffer: Decodable { let order_id: Int }
         return orders.first { $0.driver_id == session.profile.id && !$0.closed }
     }
 
+    var isPreview: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("--operator-fixture")
+        #else
+        return false
+        #endif
+    }
     init() {
+        if isPreview {
+            let name = role == .merchant ? "أسواق الندى" : "سائق تجريبي"
+            session = OperatorLogin(token: "", profile: OperatorProfile(id: "fixture", name: name, phone: nil, status: nil, vehicle: nil, plate_or_id: nil))
+            report = OperatorReport(store: role == .merchant ? name : nil, today: OperatorMetric(n: 1, sales: 27, pay: 10), week: nil)
+            let fixture = """
+            [{"id":501,"store_name":"أسواق الندى","items":[{"n":"حليب طازج","q":2,"p":9}],"total":27,
+            "address":"عنوان تجريبي","status":"\(role == .merchant ? "received" : "on_way")",
+            "driver_id":\(role == .merchant ? "null" : "\"fixture\""),"store_lat":24.7,"store_lng":46.7,
+            "arrived_store_at":"2026-12-10T12:00:00Z","payout":10}]
+            """
+            orders = (try? JSONDecoder().decode([OperatorOrder].self, from: Data(fixture.utf8))) ?? []
+            announcement = OperatorAnnouncement(id: -1, body: "تحديث تجريبي لخدمة التوصيل", at: ISO8601DateFormatter().string(from: Date()))
+            return
+        }
         if let data = OperatorKeychain.read() { session = try? JSONDecoder().decode(OperatorLogin.self, from: data) }
     }
     func signIn(_ phone: String, _ password: String) async {
@@ -138,18 +182,20 @@ private struct OperatorOffer: Decodable { let order_id: Int }
         } catch { self.error = "تعذر تسجيل الدخول. تأكد من بياناتك وحاول مجدداً." }
     }
     func signOut() async {
+        if isPreview { session = nil; return }
         if role == .driver && online {
             await setOnline(false)
             if online { return }
         }
         OperatorKeychain.clear(); session = nil; orders = []; products = []; report = nil; announcement = nil; offerID = nil
+        ordersAvailable = false; resting = false; statement = nil; merchantSettings = nil
     }
     func read<T: Decodable>(_ name: String, token: String, as type: T.Type) async throws -> T {
         let data = try await Api.raw(name, ["p_token": token])
         return try JSONDecoder().decode(type, from: data)
     }
     func refresh() async {
-        guard let session, !loading else { return }
+        guard !isPreview, let session, !loading else { return }
         loading = true; defer { loading = false }
         let token = session.token
         do {
@@ -158,18 +204,46 @@ private struct OperatorOffer: Decodable { let order_id: Int }
             orders = role == .merchant ? found : found.filter {
                 $0.driver_id == session.profile.id || ($0.status == "ready" && $0.driver_id == nil)
             }
-        } catch { if !Task.isCancelled, self.session?.token == token { self.error = "تعذر تحديث الطلبات. اسحب للتحديث وحاول مجدداً." } }
+            ordersAvailable = true
+        } catch {
+            if !Task.isCancelled, self.session?.token == token {
+                ordersAvailable = false
+                if role == .driver { orders = []; offerID = nil }
+                self.error = "تعذر تحديث الطلبات. اسحب للتحديث وحاول مجدداً."
+            }
+        }
         if let next = try? await read("get_announcements", token: token, as: [OperatorAnnouncement].self), self.session?.token == token { announcement = next.first }
         if role == .merchant,
            let list = try? await read("list_my_products2", token: token, as: [OperatorProduct].self), self.session?.token == token { products = list }
         if let metrics = try? await read(role == .merchant ? "merchant_report3" : "driver_stats", token: token, as: OperatorReport.self), self.session?.token == token { report = metrics }
-        if role == .driver && online && active == nil {
+        if role == .driver && ordersAvailable && online && !resting && active == nil {
             let offer = try? await read("driver_offer", token: token, as: OperatorOffer?.self)
             if self.session?.token == token { offerID = offer?.order_id }
         } else { offerID = nil }
     }
+    func refreshMerchantSettings() async {
+        guard role == .merchant, !isPreview, let token = session?.token else { return }
+        do {
+            let value = try await read("merchant_store_settings", token: token, as: MerchantSettings.self)
+            if session?.token == token, !Task.isCancelled { merchantSettings = value }
+        } catch {
+            if !Task.isCancelled, session?.token == token { self.error = "تعذر تحميل إعدادات المتجر." }
+        }
+    }
+    func refreshStatement() async {
+        guard role == .driver, !isPreview, let token = session?.token else { return }
+        if let value = try? await read("driver_statement", token: token, as: DriverStatement.self), session?.token == token, !Task.isCancelled { statement = value }
+    }
+    func saveProduct(id: Int?, name: String, price: Double, stock: Int, active: Bool, oldPrice: Double?, category: String, image: String?) async -> Bool {
+        await change("merchant_save_product2", [
+            "p_id": id.map { $0 as Any } ?? NSNull(), "p_name": name, "p_price": price,
+            "p_image": image.map { $0 as Any } ?? NSNull(), "p_stock": stock, "p_active": active,
+            "p_old_price": oldPrice.map { $0 as Any } ?? NSNull(), "p_clear_offer": oldPrice == nil,
+            "p_pcat": category.isEmpty ? NSNull() as Any : category as Any
+        ])
+    }
     @discardableResult func change(_ rpc: String, _ args: [String: Any], reload: Bool = true) async -> Bool {
-        guard !working, let token = session?.token else { return false }
+        guard !isPreview, !working, let token = session?.token else { return false }
         working = true; defer { working = false }
         do {
             _ = try await Api.raw(rpc, args.merging(["p_token": token]) { _, new in new })
@@ -183,13 +257,25 @@ private struct OperatorOffer: Decodable { let order_id: Int }
         }
     }
     func setOnline(_ next: Bool) async {
-        if await change("set_driver_online", ["p_online": next], reload: false) { online = next; await refresh() }
+        guard !next || ordersAvailable else { return }
+        if await change("set_driver_online", ["p_online": next], reload: false) {
+            online = next; await refresh()
+        }
+    }
+    func setResting(_ next: Bool) async {
+        if await change("set_driver_rest", ["p_rest": next], reload: false) { resting = next; await refresh() }
     }
     func acceptMerchant(_ order: OperatorOrder) async {
         // Matches the existing merchant web flow. No auto-accept setting or rejection from ready.
-        if await change("set_order_status2", ["p_order": order.id, "p_status": "preparing"], reload: false) {
-            await change("set_order_status2", ["p_order": order.id, "p_status": "ready"])
-        }
+        guard !isPreview, !working, let token = session?.token else { return }
+        working = true; defer { working = false }
+        var failure = false
+        do {
+            _ = try await Api.raw("set_order_status2", ["p_token": token, "p_order": order.id, "p_status": "preparing"])
+            _ = try await Api.raw("set_order_status2", ["p_token": token, "p_order": order.id, "p_status": "ready"])
+        } catch { failure = true }
+        await refresh()
+        if failure { error = "تعذر تأكيد تحديث الطلب. راجع حالته قبل المحاولة مجدداً." }
     }
 }
 
@@ -210,6 +296,9 @@ private struct OperatorRoot: View {
     @State private var tab = 0
     @State private var phone = ""
     @State private var password = ""
+    @State private var editProduct: ProductDraft?
+    @State private var deleteProduct: OperatorProduct?
+    @State private var settingsSheet = false
     private var dashboardTabs: [(String, String)] {
         m.role == .merchant ? [("الرئيسية", "house.fill"), ("الطلبات", "bag.fill"), ("المنتجات", "shippingbox.fill"), ("حسابي", "person.fill")] : [("الرئيسية", "house.fill"), ("الطلبات", "list.bullet.rectangle"), ("الأرباح", "banknote.fill"), ("حسابي", "person.fill")]
     }
@@ -220,6 +309,14 @@ private struct OperatorRoot: View {
         .background(Color.bg.ignoresSafeArea())
         .task(id: m.session?.token) { await m.refresh() }
         .onChange(of: phase) { next in if next == .active { Task { await m.refresh() } } }
+        .sheet(item: $editProduct) { MerchantProductEditor(draft: $0).environmentObject(m) }
+        .sheet(isPresented: $settingsSheet) {
+            if let settings = m.merchantSettings { MerchantSettingsEditor(settings: settings).environmentObject(m) }
+        }
+        .confirmationDialog("حذف المنتج نهائياً؟", isPresented: Binding(get: { deleteProduct != nil }, set: { if !$0 { deleteProduct = nil } }), presenting: deleteProduct) { product in
+            Button("حذف المنتج", role: .destructive) { Task { await m.change("merchant_delete_product", ["p_id": product.id]) } }
+            Button("إلغاء", role: .cancel) {}
+        } message: { product in Text(product.name) }
         .alert("توصيله", isPresented: Binding(get: { m.error != nil }, set: { if !$0 { m.error = nil } })) {
             Button("حسناً", role: .cancel) { m.error = nil }
         } message: { Text(m.error ?? "") }
@@ -250,11 +347,11 @@ private struct OperatorRoot: View {
                         VStack(alignment: .leading, spacing: 14) {
                             if tab == 0 { home }
                             if tab == 1 { orders(m.orders) }
-                            if tab == 2 { if m.role == .merchant { products } else { metrics } }
+                            if tab == 2 { if m.role == .merchant { products } else { driverEarnings } }
                             if tab == 3 { account }
                         }.padding(.horizontal, 16).padding(.bottom, 16)
                     }
-                }.refreshable { await m.refresh() }
+                }.refreshable { await m.refresh(); if tab == 2 && m.role == .driver { await m.refreshStatement() } }
                 HStack(spacing: 4) {
                     ForEach(dashboardTabs.indices, id: \.self) { i in
                         Button { tab = i } label: {
@@ -286,13 +383,14 @@ private struct OperatorRoot: View {
         if m.role == .driver {
             Toggle(isOn: Binding(get: { m.online }, set: { next in Task { await m.setOnline(next) } })) {
                 Label(m.online ? "متصل" : "غير متصل", systemImage: "antenna.radiowaves.left.and.right").font(.tj(17, true))
-            }.operatorCard().tint(.brand).disabled(m.working)
+            }.operatorCard().tint(.brand).disabled(m.working || (!m.ordersAvailable && !m.online))
         }
         metrics
         Text(m.role == .merchant ? "الطلبات الحالية" : "التوصيلات الحالية").font(.tj(19, true))
         if let active = m.active { orderCard(active) }
         else if m.role == .merchant { orders(m.orders.filter { !$0.closed }) }
-        else if m.online { orders(m.orders.filter { $0.status == "ready" && ($0.driver_id == nil) }) }
+        else if m.online && !m.resting { orders(m.orders.filter { $0.status == "ready" && ($0.driver_id == nil) }) }
+        else if m.resting { Text("أنت في استراحة").font(.tj(15)).operatorCard() }
         else { Text("فعّل الاتصال لعرض التوصيلات المتاحة").font(.tj(15)).operatorCard() }
     }
     var metrics: some View {
@@ -306,6 +404,33 @@ private struct OperatorRoot: View {
                 Text((m.report?.today?.sales ?? m.report?.today?.pay).map(money) ?? "–").font(.tj(20, true))
             }.operatorCard()
         }
+    }
+    var driverEarnings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            metrics
+            if let s = m.statement {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("كشف الأرباح").font(.tj(20, true))
+                    statementRow("الرصيد المتاح", s.balance)
+                    statementRow("إجمالي الأرباح", s.earned)
+                    statementRow("السحوبات قيد المراجعة", s.pending)
+                    statementRow("المسحوب", s.withdrawn)
+                }.operatorCard()
+                Text("التوصيلات الأخيرة").font(.tj(19, true))
+                ForEach(Array(s.orders.prefix(15))) { entry in
+                    HStack {
+                        Text("طلب #\(entry.id) · " + (entry.store ?? "المتجر")).font(.tj(14, true))
+                        Spacer()
+                        if let payout = entry.payout { Text(money(payout)).font(.tj(14, true)).foregroundColor(.brand) }
+                    }.operatorCard()
+                }
+            } else {
+                Text("اسحب للتحديث لعرض كشف الأرباح").font(.tj(14)).foregroundColor(.muted).operatorCard()
+            }
+        }.task { await m.refreshStatement() }
+    }
+    func statementRow(_ title: String, _ amount: Double) -> some View {
+        HStack { Text(title).font(.tj(14)); Spacer(); Text(money(amount)).font(.tj(14, true)).foregroundColor(.brand) }
     }
     @ViewBuilder func orders(_ list: [OperatorOrder]) -> some View {
         if list.isEmpty {
@@ -346,7 +471,9 @@ private struct OperatorRoot: View {
     var products: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("المنتجات (\(m.products.count))").font(.tj(20, true))
+            OperatorButton(title: "إضافة منتج", icon: "plus.circle") { editProduct = ProductDraft(p: nil) }.disabled(m.working)
             ForEach(m.products) { p in
+                VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Img(src: p.image).frame(width: 54, height: 54).clipped().cornerRadius(10)
                     VStack(alignment: .leading, spacing: 4) {
@@ -354,19 +481,145 @@ private struct OperatorRoot: View {
                         Text("المخزون: \(p.stock ?? 0)").font(.tj(13)).foregroundColor(.muted)
                     }
                     Spacer()
-                    Text(money(p.price)).font(.tj(14, true)).foregroundColor(.brand)
+                    VStack(alignment: .trailing) {
+                        Text(money(p.price)).font(.tj(14, true)).foregroundColor(.brand)
+                        if let was = p.old_price { Text(money(was)).font(.tj(12)).strikethrough().foregroundColor(.muted) }
+                    }
+                }
+                HStack(spacing: 14) {
+                    Button("تعديل") { editProduct = ProductDraft(p: p) }
+                    Button(p.active == false ? "تفعيل" : "إيقاف") { Task { await productStock(p, delta: 0, active: p.active == false) } }
+                    Spacer()
+                    Button { Task { await productStock(p, delta: -1) } } label: { Image(systemName: "minus.circle") }.disabled((p.stock ?? 0) <= 0).accessibilityLabel("خفض المخزون")
+                    Button { Task { await productStock(p, delta: 1) } } label: { Image(systemName: "plus.circle") }.accessibilityLabel("زيادة المخزون")
+                    Button(role: .destructive) { deleteProduct = p } label: { Image(systemName: "trash") }.accessibilityLabel("حذف المنتج")
+                }.font(.tj(14, true)).foregroundColor(.brand).buttonStyle(.plain).disabled(m.working)
                 }.operatorCard()
             }
         }
+    }
+    private func productStock(_ p: OperatorProduct, delta: Int, active: Bool? = nil) async {
+        await m.saveProduct(id: p.id, name: p.name, price: p.price, stock: max(0, (p.stock ?? 0) + delta),
+                            active: active ?? p.active ?? true, oldPrice: p.old_price, category: p.pcat ?? "", image: nil)
     }
     var account: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("حسابي").font(.tj(23, true)); Text(m.session?.profile.name ?? "").font(.tj(18, true))
             if let phone = m.session?.profile.phone { Text(phone).font(.tj(15)) }
             if let vehicle = m.session?.profile.vehicle { Text(vehicle).font(.tj(15)) }
+            if m.role == .merchant {
+                OperatorButton(title: "إعدادات المتجر", icon: "gearshape") {
+                    Task { await m.refreshMerchantSettings(); settingsSheet = m.merchantSettings != nil }
+                }.disabled(m.working || m.isPreview)
+            }
+            if m.role == .driver && m.online {
+                Toggle("وضع الاستراحة", isOn: Binding(get: { m.resting }, set: { next in Task { await m.setResting(next) } }))
+                    .font(.tj(15)).tint(.brand).disabled(m.working)
+            }
             OperatorButton(title: "تسجيل الخروج", icon: "rectangle.portrait.and.arrow.left") { Task { await m.signOut(); tab = 0 } }
                 .disabled(m.working)
         }.operatorCard()
+    }
+}
+private struct MerchantSettingsEditor: View {
+    @EnvironmentObject var m: OperatorModel
+    @Environment(\.dismiss) private var dismiss
+    let settings: MerchantSettings
+    @State private var opens = ""
+    @State private var closes = ""
+    @State private var minimum = ""
+    @State private var radius = ""
+    @State private var closed = false
+    @State private var busy = false
+    @State private var feedback = ""
+    private func validTime(_ value: String) -> Bool {
+        value.isEmpty || value.range(of: "^([01][0-9]|2[0-3]):[0-5][0-9]$", options: .regularExpression) != nil
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("إعدادات استقبال الطلبات").font(.tj(22, true))
+                Toggle("المتجر مغلق مؤقتاً", isOn: $closed).tint(.brand)
+                Toggle("وضع الازدحام", isOn: $busy).tint(.brand)
+                TextField("يفتح من (08:00)", text: $opens).operatorField()
+                TextField("يغلق عند (23:00)", text: $closes).operatorField()
+                TextField("الحد الأدنى للطلب (ر.س)", text: $minimum).keyboardType(.decimalPad).operatorField()
+                TextField("نطاق التوصيل (كم، اختياري)", text: $radius).keyboardType(.decimalPad).operatorField()
+                if !feedback.isEmpty { Text(feedback).font(.tj(14)).foregroundColor(.brand) }
+                OperatorButton(title: "حفظ الإعدادات", icon: "checkmark") { save() }.disabled(m.working)
+                Button("إلغاء") { dismiss() }.font(.tj(15)).foregroundColor(.brand)
+            }.operatorCard().padding(16)
+        }.background(Color.bg.ignoresSafeArea()).scrollDismissesKeyboard(.interactively)
+        .onAppear {
+            opens = String((settings.open_from ?? "").prefix(5)); closes = String((settings.open_to ?? "").prefix(5))
+            minimum = String(settings.min_order ?? 0); radius = settings.zone_km.map { String($0) } ?? ""
+            closed = settings.closed; busy = settings.busy
+        }
+    }
+    private func save() {
+        guard validTime(opens), validTime(closes), let minOrder = Double(minimum), minOrder.isFinite, minOrder >= 0,
+              radius.isEmpty || (Double(radius).map { $0.isFinite && $0 > 0 } ?? false) else {
+            feedback = "راجع الوقت والقيم قبل الحفظ."; return
+        }
+        let fields: [String: Any] = ["p_open_from": opens.isEmpty ? NSNull() as Any : opens as Any,
+            "p_open_to": closes.isEmpty ? NSNull() as Any : closes as Any,
+            "p_closed": closed, "p_busy": busy, "p_min_order": minOrder,
+            "p_zone_km": Double(radius).map { $0 as Any } ?? NSNull()]
+        Task {
+            if await m.change("merchant_set_store_settings", fields, reload: false) { await m.refreshMerchantSettings(); dismiss() }
+            else { feedback = "لم يُؤكّد الحفظ. أعد تحميل الإعدادات قبل المحاولة مجدداً." }
+        }
+    }
+}
+private struct ProductDraft: Identifiable {
+    let id = UUID()
+    let p: OperatorProduct?
+}
+private struct MerchantProductEditor: View {
+    @EnvironmentObject var m: OperatorModel
+    @Environment(\.dismiss) private var dismiss
+    let draft: ProductDraft
+    @State private var name = ""
+    @State private var price = ""
+    @State private var old = ""
+    @State private var stock = ""
+    @State private var category = ""
+    @State private var active = true
+    @State private var failed = false
+    private var ready: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (Double(price).map { $0.isFinite && $0 > 0 } ?? false) && (Int(stock).map { $0 >= 0 } ?? false) &&
+        (old.isEmpty || (Double(old).map { $0.isFinite && $0 > 0 } ?? false))
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(draft.p == nil ? "إضافة منتج" : "تعديل المنتج").font(.tj(22, true))
+                TextField("اسم المنتج", text: $name).operatorField()
+                TextField("السعر (ر.س)", text: $price).keyboardType(.decimalPad).operatorField()
+                TextField("السعر السابق (اختياري)", text: $old).keyboardType(.decimalPad).operatorField()
+                TextField("المخزون", text: $stock).keyboardType(.numberPad).operatorField()
+                TextField("التصنيف", text: $category).operatorField()
+                Toggle("متاح للعملاء", isOn: $active).font(.tj(15))
+                if failed { Text("تعذر حفظ المنتج. حاول مجدداً.").font(.tj(14)).foregroundColor(.brand) }
+                OperatorButton(title: "حفظ", icon: "checkmark") {
+                    guard ready, let amount = Double(price), let count = Int(stock) else { return }
+                    Task {
+                        if await m.saveProduct(id: draft.p?.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), price: amount,
+                                               stock: count, active: active, oldPrice: Double(old), category: category.trimmingCharacters(in: .whitespacesAndNewlines), image: nil) {
+                            dismiss()
+                        } else { failed = true }
+                    }
+                }.disabled(!ready || m.working)
+                Button("إلغاء") { dismiss() }.font(.tj(15)).foregroundColor(.brand)
+            }.operatorCard().padding(16)
+        }.background(Color.bg.ignoresSafeArea()).scrollDismissesKeyboard(.interactively)
+        .onAppear {
+            if let p = draft.p {
+                name = p.name; price = String(p.price); old = p.old_price.map { String($0) } ?? ""
+                stock = String(p.stock ?? 0); category = p.pcat ?? ""; active = p.active ?? true
+            } else { stock = "0" }
+        }
     }
 }
 private struct MerchantOrderActions: View {
@@ -375,7 +628,7 @@ private struct MerchantOrderActions: View {
     @State private var rejecting = false
     let reasons = ["نفدت أصناف من الطلب", "المتجر مغلق الآن", "وقت التحضير طويل حالياً", "سبب آخر"]
     var body: some View {
-        if order.status == "received" || order.status == "pending" {
+        if order.isNew {
             HStack {
                 OperatorButton(title: "قبول الطلب", icon: "checkmark") { Task { await m.acceptMerchant(order) } }.disabled(m.working)
                 Button("رفض") { rejecting = true }.font(.tj(15, true)).foregroundColor(.brand).disabled(m.working)
@@ -400,7 +653,7 @@ private struct DriverOrderActions: View {
     @State private var confirmDelivery = false
     var body: some View {
         VStack(spacing: 8) {
-            if m.online && m.active == nil && order.status == "ready" && order.driver_id == nil {
+            if m.online && !m.resting && m.active == nil && order.status == "ready" && order.driver_id == nil {
                 OperatorButton(title: "قبول التوصيلة", icon: "checkmark") {
                     Task { await m.change(m.offerID == order.id ? "accept_offer" : "claim_order2", ["p_order": order.id]) }
                 }.disabled(m.working)
