@@ -2,6 +2,7 @@ import SwiftUI
 struct StoreView: View {
     let name: String
     @EnvironmentObject var cart: Cart
+    @EnvironmentObject var session: Session
     @Environment(\.dismiss) var dismiss
     @State private var prods: [Product] = []
     @State private var loading = true
@@ -32,7 +33,7 @@ struct StoreView: View {
         }
         .background(Color.bg.ignoresSafeArea())
         .navigationBarHidden(true)
-        .sheet(isPresented: $showCart) { CartView().environmentObject(cart).environment(\.layoutDirection, .rightToLeft) }
+        .sheet(isPresented: $showCart) { CartView().environmentObject(cart).environmentObject(session).environment(\.layoutDirection, .rightToLeft) }
         .task {
             if let r = try? await Api.rpc("list_products3", ["p_store": name], as: [Product].self) { prods = r }
             loading = false
@@ -60,7 +61,7 @@ struct StoreView: View {
                 Button { cart.add(p, store: name) } label: {
                     Text("أضف").font(.tj(14, true)).foregroundColor(.white)
                         .padding(.horizontal, 22).padding(.vertical, 10).background(Color.brand).clipShape(Capsule())
-                }
+                }.accessibilityIdentifier("addProduct-\(p.id)")
             }
         }
         .padding(10).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
@@ -125,7 +126,7 @@ struct CartView: View {
             NavigationLink(destination: Gate(onDone: { dismiss() })) {
                 Text("متابعة وإكمال الطلب").font(.tj(17, true)).foregroundColor(.white)
                     .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
-            }
+            }.accessibilityIdentifier("checkoutContinue")
         }.padding(.top, 8)
     }
 }
