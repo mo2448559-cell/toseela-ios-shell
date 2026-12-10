@@ -25,8 +25,8 @@ struct LoginView: View {
                         }.padding(.top, 10)
                     } else {
                         if signup { field("الاسم", $name, kb: .default).padding(.top, 20) }
-                        field("رقم الجوال", $phone).padding(.top, signup ? 0 : 20)
-                        field(signup ? "كلمة المرور (6 أحرف على الأقل)" : "كلمة المرور", $pass, secure: true)
+                        field("رقم الجوال", $phone).accessibilityIdentifier("customerPhone").padding(.top, signup ? 0 : 20)
+                        field(signup ? "كلمة المرور (6 أحرف على الأقل)" : "كلمة المرور", $pass, secure: true).accessibilityIdentifier("customerPassword")
                         if signup {
                             field("العنوان", $addr, kb: .default)
                             field("البريد (اختياري)", $email, kb: .emailAddress)
@@ -35,7 +35,7 @@ struct LoginView: View {
                         Button { submit() } label: {
                             Text(busy ? "..." : (signup ? "إنشاء" : "دخول")).font(.tj(17, true)).foregroundColor(.white)
                                 .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
-                        }.disabled(busy || phone.isEmpty || pass.isEmpty)
+                        }.disabled(busy || phone.isEmpty || pass.isEmpty).accessibilityIdentifier("customerSignIn")
                         Button { signup.toggle(); err = "" } label: {
                             Text(signup ? "لديك حساب؟ تسجيل الدخول" : "ليس لديك حساب؟ إنشاء حساب جديد").font(.tj(14)).foregroundColor(.brand)
                         }
