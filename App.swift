@@ -63,7 +63,7 @@ struct RootView: View {
                             Text("\(cart.count)").font(.tj(11, true)).foregroundColor(Color(hex: 0x6E0C28))
                                 .frame(width: 20, height: 20).background(Color.champagne).clipShape(Circle())
                         }
-                    }
+                    }.accessibilityLabel("السلة").accessibilityIdentifier("customerCart")
                 }
             }
             .padding(.horizontal, 18).padding(.bottom, 108)
