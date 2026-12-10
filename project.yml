@@ -68,3 +68,23 @@ targets:
         SWIFT_VERSION: "5.0"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TOSEELA_DRIVER"
         CODE_SIGNING_ALLOWED: NO
+  CustomerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Customer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: Customer
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  CustomerUI:
+    build:
+      targets:
+        Customer: all
+    test:
+      config: Debug
+      targets: [CustomerUITests]
