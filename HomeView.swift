@@ -118,7 +118,8 @@ struct HomeView: View {
     @MainActor private func loadAnnouncement() async {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "demoAnnouncement") {
-            announcement = CustomerAnnouncement(id: -1, body: "تحديث تجريبي لخدمة التوصيل", at: ISO8601DateFormatter().string(from: Date()))
+            let fixtureID = UserDefaults.standard.object(forKey: "demoAnnouncementID") as? Int ?? -1
+            announcement = CustomerAnnouncement(id: fixtureID, body: "تحديث تجريبي لخدمة التوصيل", at: ISO8601DateFormatter().string(from: Date()))
             return
         }
         #endif
@@ -189,7 +190,7 @@ struct HomeHeader: View {
                 Spacer()
                 HStack(spacing: 6) {
                     Image(systemName: "clock").font(.system(size: 12, weight: .semibold))
-                    Text("التوصيل خلال ٣٠ د.").font(.tj(13, true))
+                    Text("التوصيل خلال ٣٠ د.").font(.tj(13, true)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .foregroundColor(.brandD).padding(.horizontal, 14).padding(.vertical, 9).background(Color.white).clipShape(Capsule())
                 Image(systemName: "heart").font(.system(size: 18)).foregroundColor(.white)
@@ -219,17 +220,19 @@ struct Carousel: View {
         VStack(spacing: 10) {
             TabView(selection: $idx) {
                 ForEach(Array(promos.enumerated()), id: \.offset) { i, p in
-                    ZStack(alignment: .bottomLeading) {
-                        Img(src: p.image).frame(maxWidth: .infinity).frame(height: 280).clipped()
-                        LinearGradient(colors: [.clear, Color.black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(p.title ?? "").font(.tj(20, true)).foregroundColor(.white).multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            Text("اطلب الآن").font(.tj(13, true)).foregroundColor(.brandD)
-                                .padding(.horizontal, 18).padding(.vertical, 8).background(Color.white).clipShape(Capsule())
-                        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 26)).tag(i)
-                    .onTapGesture { go(p.store) }
+                    GeometryReader { area in
+                        ZStack(alignment: .bottomLeading) {
+                            Img(src: p.image).frame(width: area.size.width, height: area.size.height).clipped()
+                            LinearGradient(colors: [.clear, Color.black.opacity(0.66)], startPoint: .center, endPoint: .bottom)
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(p.title ?? "").font(.tj(20, true)).foregroundColor(.white)
+                                    .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                Text("اطلب الآن").font(.tj(13, true)).foregroundColor(.brandD)
+                                    .padding(.horizontal, 18).padding(.vertical, 8).background(Color.white).clipShape(Capsule())
+                            }.frame(width: max(0, area.size.width - 36), alignment: .leading).padding(18)
+                        }.frame(width: area.size.width, height: area.size.height).clipShape(RoundedRectangle(cornerRadius: 26))
+                        .contentShape(Rectangle()).onTapGesture { go(p.store) }
+                    }.tag(i)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never)).frame(height: 280)
