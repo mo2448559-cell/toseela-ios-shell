@@ -22,12 +22,28 @@ final class HomeModel: ObservableObject {
         offers = out
     }
 }
+struct CustomerAnnouncement: Decodable, Identifiable {
+    let id: Int
+    let body: String
+    let at: String
+
+    var expiresAt: Date? {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = parser.date(from: at) { return date.addingTimeInterval(48 * 60 * 60) }
+        parser.formatOptions = [.withInternetDateTime]
+        return parser.date(from: at)?.addingTimeInterval(48 * 60 * 60)
+    }
+}
 struct City: Decodable, Identifiable { let id: Int; let name: String; let lat: Double?; let lng: Double? }
 struct HomeView: View {
     var goStores: () -> Void
     var goOffers: () -> Void
     @EnvironmentObject var cart: Cart
     @EnvironmentObject var session: Session
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("dismissedCustomerAnnouncementID") private var dismissedAnnouncementID = 0
+    @State private var announcement: CustomerAnnouncement?
     @StateObject private var m = HomeModel()
     @State private var city = UserDefaults.standard.string(forKey: "city") ?? "الرياض"
     @State private var cities: [City] = []
@@ -41,14 +57,21 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
-                    HomeHeader(q: $q)
+                    HomeHeader(q: $q, city: city, pickCity: { showCities = true })
                     VStack(alignment: .leading, spacing: 18) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("أهلاً " + (session.name.isEmpty ? "ضيف" : session.name)).font(.tj(14)).foregroundColor(.muted)
-                            Button { showCities = true } label: {
-                                Text("الموقع الحالي · " + city + " ▾").font(.tj(13, true)).foregroundColor(.brand)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        if let announcement, !announcement.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                           announcement.id != dismissedAnnouncementID,
+                           let expiresAt = announcement.expiresAt, expiresAt > Date() {
+                            announcementBanner(announcement)
+                                .task(id: announcement.id) {
+                                    let seconds = max(0, expiresAt.timeIntervalSinceNow)
+                                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                                    guard !Task.isCancelled, self.announcement?.id == announcement.id else { return }
+                                    self.announcement = nil
+                                }
+                        }
+                        Text("أهلاً " + (session.name.isEmpty ? "ضيف" : session.name))
+                            .font(.tj(14)).foregroundColor(.muted).frame(maxWidth: .infinity, alignment: .leading)
                         if !m.promos.isEmpty { Carousel(promos: m.promos) { s in if let s = s, s != "" { path.append(s) } } }
                         if !m.top.isEmpty { topSection }
                         catSection
@@ -63,6 +86,10 @@ struct HomeView: View {
             .navigationDestination(for: String.self) { StoreView(name: $0) }
         }
         .task { await m.load(); if let s = UserDefaults.standard.string(forKey: "startStore") { path.append(s) }; if UserDefaults.standard.bool(forKey: "demoCities") { showCities = true } }
+        .task(id: session.token) { await loadAnnouncement() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { Task { await loadAnnouncement() } }
+        }
         .sheet(isPresented: $showCities) {
             VStack(spacing: 0) {
                 Text("اختر مدينتك").font(.tj(18, true)).foregroundColor(.ink).padding(18).frame(maxWidth: .infinity, alignment: .leading)
@@ -87,6 +114,34 @@ struct HomeView: View {
             .presentationDetents([.medium])
             .task { if let r = try? await Api.rpc("list_cities2", as: [City].self) { cities = r } }
         }
+    }
+    @MainActor private func loadAnnouncement() async {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "demoAnnouncement") {
+            announcement = CustomerAnnouncement(id: -1, body: "تحديث تجريبي لخدمة التوصيل", at: ISO8601DateFormatter().string(from: Date()))
+            return
+        }
+        #endif
+        let token = session.token
+        guard !token.isEmpty else { announcement = nil; return }
+        if let incoming = try? await Api.rpc("get_announcements", ["p_token": token], as: [CustomerAnnouncement].self),
+           !Task.isCancelled, session.token == token {
+            announcement = incoming.first
+        }
+    }
+    private func announcementBanner(_ item: CustomerAnnouncement) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "megaphone.fill").accessibilityHidden(true)
+            Text(item.body).font(.tj(14, true)).frame(maxWidth: .infinity, alignment: .leading)
+            Button { dismissedAnnouncementID = item.id } label: {
+                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("إغلاق الإعلان")
+        }
+        .foregroundColor(.brand).padding(.leading, 12).padding(.vertical, 4)
+        .background(Color.tint, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.brand, lineWidth: 1))
+        .accessibilityIdentifier("customerAnnouncement")
     }
     var topSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -125,6 +180,8 @@ struct HomeView: View {
 }
 struct HomeHeader: View {
     @Binding var q: String
+    let city: String
+    let pickCity: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -138,10 +195,12 @@ struct HomeHeader: View {
                 Image(systemName: "heart").font(.system(size: 18)).foregroundColor(.white)
                     .frame(width: 46, height: 46).background(Color.white.opacity(0.16)).clipShape(Circle())
             }
-            HStack(spacing: 6) {
-                Image(systemName: "mappin.and.ellipse").font(.system(size: 14)).foregroundColor(.white)
-                Text("الموقع الحالي · الرياض ▾").font(.tj(14)).foregroundColor(.white)
-            }
+            Button(action: pickCity) {
+                HStack(spacing: 6) {
+                    Image(systemName: "mappin.and.ellipse").font(.system(size: 14))
+                    Text("الموقع الحالي · " + city + " ▾").font(.tj(14))
+                }.foregroundColor(.white)
+            }.buttonStyle(.plain).accessibilityLabel("اختر مدينتك، الموقع الحالي: " + city)
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundColor(.muted)
                 TextField("ابحث عن مطعم أو بقالة", text: $q).font(.tj(16))
