@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths-ignore: ['shots/**']
+concurrency:
+  group: native-ios-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -33,6 +36,10 @@ jobs:
           sleep 22
           mkdir -p shots
           xcrun simctl io $UDID screenshot shots/customer-home.png
+          xcrun simctl terminate $UDID com.toseela.customer
+          xcrun simctl launch $UDID com.toseela.customer -demoAnnouncement 1
+          sleep 8
+          xcrun simctl io $UDID screenshot shots/customer-announcement.png
           xcrun simctl terminate $UDID com.toseela.customer
           xcrun simctl launch $UDID com.toseela.customer -startStore "أسواق الندى" -addDemo 1
           sleep 12
@@ -73,6 +80,23 @@ jobs:
           xcrun simctl launch $UDID com.toseela.customer -startStore "أسواق الندى" -addDemo 1 -showCart 1 -demoCheckout 1 -demoAddrSave 1
           sleep 14
           xcrun simctl io $UDID screenshot shots/customer-addrsave.png
+      - name: Check native operator apps in simulator
+        run: |
+          mkdir -p shots
+          UDID=$(xcrun simctl list devices booted | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          for APP in Merchant Driver; do
+            NAME="Toseela$APP"
+            SLUG=$(echo "$APP" | tr '[:upper:]' '[:lower:]')
+            if ! xcodebuild -project Customer.xcodeproj -scheme "$APP" -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "build-$SLUG" CODE_SIGNING_ALLOWED=NO > "$SLUG-build.log" 2>&1; then
+              grep -E 'error:|BUILD' "$SLUG-build.log" | head -60 | tee "shots/$SLUG-build.log"
+              exit 1
+            fi
+            grep -E 'error:|BUILD' "$SLUG-build.log" | head -60 > "shots/$SLUG-build.log"
+            xcrun simctl install "$UDID" "build-$SLUG/Build/Products/Debug-iphonesimulator/$NAME.app"
+            xcrun simctl launch "$UDID" "com.toseela.$SLUG"
+            sleep 5
+            xcrun simctl io "$UDID" screenshot "shots/$SLUG-login.png"
+          done
       - name: Build unsigned device IPA
         run: |
           xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Release -sdk iphoneos -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build-device.log 2>&1 || true
