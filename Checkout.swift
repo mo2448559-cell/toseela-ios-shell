@@ -83,7 +83,7 @@ struct CheckoutView: View {
             .environment(\.layoutDirection, .rightToLeft)
             .presentationDetents([.medium])
         }
-        .task(id: sel?.id ?? -1) { await quote() }
+        .task(id: quoteKey) { await quote() }
         .onReceive(loc.$coord) { c in
             if let c = c {
                 sel = Addr(id: 0, label: "موقعي الحالي", address: String(format: "إحداثيات %.5f, %.5f", c.latitude, c.longitude), lat: c.latitude, lon: c.longitude)
@@ -121,7 +121,7 @@ struct CheckoutView: View {
                 Button { Task { await place() } } label: {
                     Text(busy ? "..." : "تأكيد الطلب · كاش عند الاستلام").font(.tj(17, true)).foregroundColor(.white)
                         .frame(maxWidth: .infinity).padding(.vertical, 16).background(Color.brand).clipShape(RoundedRectangle(cornerRadius: 18))
-                }.disabled(busy || sel == nil || fee == nil)
+                }.disabled(busy || sel == nil || fee == nil).accessibilityIdentifier("confirmCustomerOrder")
             }.padding(16)
         }
     }
@@ -146,7 +146,7 @@ struct CheckoutView: View {
         VStack(spacing: 14) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundColor(.brand).padding(.top, 50)
             Text("تم استلام طلبك").font(.tj(22, true)).foregroundColor(.ink)
-            Text("رقم الطلب #\(id)").font(.tj(16)).foregroundColor(.muted)
+            Text("رقم الطلب #\(id)").font(.tj(16)).foregroundColor(.muted).accessibilityIdentifier("confirmedOrderID")
             Text("تابع حالته من تبويب طلباتي").font(.tj(14)).foregroundColor(.muted)
             Button { onDone() } label: {
                 Text("تم").font(.tj(17, true)).foregroundColor(.white)
@@ -183,12 +183,18 @@ struct CheckoutView: View {
             await loadAddrs()
         }
     }
+    private var quoteKey: String {
+        let location = sel.map { "\($0.id):\($0.lat),\($0.lon)" } ?? "-"
+        return "\(cart.store):\(cart.total):\(location)"
+    }
     func quote() async {
         fee = nil; quoteMsg = ""
+        let requested = quoteKey
         if UserDefaults.standard.bool(forKey: "demoCheckout") { fee = 9.04; return }
         guard let s = sel, !cart.store.isEmpty else { return }
         do {
             let d = try await Api.raw("quote_delivery", ["p_token": session.token, "p_store": cart.store, "p_sub": cart.total, "p_lat": s.lat, "p_lng": s.lon, "p_road_km": NSNull()])
+            guard !Task.isCancelled, requested == quoteKey else { return }
             var o = jsonAny(d) as? [String: Any]
             if o == nil, let a = jsonAny(d) as? [[String: Any]] { o = a.first }
             if let o = o {
@@ -196,11 +202,12 @@ struct CheckoutView: View {
                 fee = numOf(o["fee"])
                 if fee == nil { quoteMsg = "تعذر حساب التوصيل" }
             } else { quoteMsg = "تعذر حساب التوصيل" }
-        } catch { quoteMsg = error.localizedDescription }
+        } catch { if !Task.isCancelled, requested == quoteKey { quoteMsg = error.localizedDescription } }
     }
     func place() async {
-        guard let s = sel else { return }
+        guard !busy, let s = sel, fee != nil, !cart.lines.isEmpty, !session.token.isEmpty else { return }
         busy = true; err = ""
+        defer { busy = false }
         let items: [[String: Any]] = cart.lines.keys.sorted().compactMap { k in
             guard let l = cart.lines[k] else { return nil }
             return ["n": l.name, "e": "🛒", "q": l.qty, "p": l.price, "pid": k]
@@ -209,20 +216,22 @@ struct CheckoutView: View {
             let chk = try await Api.raw("check_cart", ["p_items": cart.lines.keys.sorted().map { k -> [String: Any] in ["pid": k, "q": cart.lines[k]?.qty ?? 0] }])
             if let rows = jsonAny(chk) as? [[String: Any]] {
                 let bad = rows.filter { ($0["active"] as? Bool) == false || ((numOf($0["left"]) ?? 1) <= 0) }.map { ($0["name"] as? String) ?? "منتج" }
-                if !bad.isEmpty { err = "غير متوفر الآن: " + bad.joined(separator: "، ") + ". عدّل السلة"; busy = false; return }
+                if !bad.isEmpty { err = "غير متوفر الآن: " + bad.joined(separator: "، ") + ". عدّل السلة"; return }
             }
             let body: [String: Any] = ["p_token": session.token, "p_store": cart.store, "p_items": items, "p_address": s.address,
                 "p_code": "", "p_lat": s.lat, "p_lng": s.lon, "p_road_km": NSNull(), "p_notes": (notes.isEmpty ? (NSNull() as Any) : (notes as Any)),
                 "p_change_for": NSNull(), "p_wallet_use": 0, "p_schedule_at": NSNull(), "p_subst": "call", "p_contactless": false,
                 "p_for_name": NSNull(), "p_for_phone": NSNull(), "p_referral": NSNull()]
             let d = try await Api.raw("place_order4", body)
-            let oid = Int(numOf(jsonAny(d)) ?? 0)
+            guard let value = numOf(jsonAny(d)), let oid = Int(exactly: value), oid > 0 else {
+                err = "لم يصل تأكيد الطلب. راجع طلباتي قبل تكرار المحاولة."
+                return
+            }
             await MainActor.run { cart.lines = [:]; cart.store = ""; placed = oid }
         } catch {
             let m = error.localizedDescription
             err = m.contains("out of range") ? "العنوان خارج نطاق التوصيل لهذا المتجر" : m
         }
-        busy = false
     }
 }
 struct Pin: Identifiable { let id = 1; let c: CLLocationCoordinate2D }
@@ -236,6 +245,11 @@ struct TrackView: View {
     @State private var pin: Pin? = nil
     @State private var stale = false
     @State private var loaded = false
+    @State private var loadFailed = false
+    @State private var cancelling = false
+    @State private var cancellationDialog = false
+    @State private var cancellationFeedback = ""
+    @State private var trackGeneration = 0
     @State private var region = MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 24.7136, longitude: 46.6753), span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03))
     var body: some View {
         VStack(spacing: 0) {
@@ -243,12 +257,18 @@ struct TrackView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(statusText[status] ?? (loaded ? status : "جاري التحديث…")).font(.tj(15, true)).foregroundColor(.brand)
+                        Text(statusText[status] ?? (loadFailed && !loaded ? "تعذر تحديث حالة الطلب" : (loaded ? "حالة الطلب غير معروفة" : "جاري التحديث…"))).font(.tj(15, true)).foregroundColor(.brand)
                             .padding(.horizontal, 12).padding(.vertical, 5).background(Color.tint).clipShape(Capsule())
                         Text(driver.isEmpty ? "بانتظار مندوب" : "المندوب: " + driver).font(.tj(14)).foregroundColor(.muted)
                         if stale { Text("آخر موقع معروف للمندوب (انقطع التحديث)").font(.tj(12)).foregroundColor(.orange) }
                     }
                     .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
+                    if ["received", "pending", "new"].contains(status) {
+                        Button("إلغاء الطلب", role: .destructive) { cancellationDialog = true }
+                            .font(.tj(14, true)).frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Color.tint, in: RoundedRectangle(cornerRadius: 14)).disabled(cancelling)
+                    }
+                    if !cancellationFeedback.isEmpty { Text(cancellationFeedback).font(.tj(13)).foregroundColor(.brand) }
                     if let p = pin {
                         Map(coordinateRegion: $region, annotationItems: [p]) { q in
                             MapAnnotation(coordinate: q.c) {
@@ -266,6 +286,12 @@ struct TrackView: View {
         }
         .background(Color.bg.ignoresSafeArea())
         .navigationBarHidden(true)
+        .confirmationDialog("سبب إلغاء الطلب", isPresented: $cancellationDialog, titleVisibility: .visible) {
+            ForEach(["غيّرت رأيي", "تأخر الطلب", "أخطأت في الطلب", "سبب آخر"], id: \.self) { reason in
+                Button(reason, role: .destructive) { Task { await cancel(reason) } }
+            }
+            Button("العودة", role: .cancel) {}
+        }
         .task {
             while !Task.isCancelled {
                 await load()
@@ -273,7 +299,19 @@ struct TrackView: View {
             }
         }
     }
-    func load() async {
+    @MainActor private func cancel(_ reason: String) async {
+        guard !cancelling, ["received", "pending", "new"].contains(status), !session.token.isEmpty else { return }
+        cancelling = true; cancellationFeedback = ""; defer { cancelling = false }
+        do {
+            _ = try await Api.raw("customer_cancel_order", ["p_token": session.token, "p_order": id, "p_reason": reason])
+            await load()
+            if ["cancelled", "canceled"].contains(status) { cancellationFeedback = "تم إلغاء الطلب" }
+            else { cancellationFeedback = "لم يصل تأكيد الإلغاء بعد. راجع حالة الطلب." }
+        } catch { await load(); cancellationFeedback = "تعذر تأكيد الإلغاء. راجع حالة الطلب قبل المحاولة مجدداً." }
+    }
+    @MainActor func load() async {
+        trackGeneration += 1
+        let requestGeneration = trackGeneration
         if UserDefaults.standard.bool(forKey: "demoTrack") {
             status = "picked"; driver = "سائق التجربة"; loaded = true
             let c = CLLocationCoordinate2D(latitude: 24.7136, longitude: 46.6753)
@@ -281,18 +319,23 @@ struct TrackView: View {
             region = MKCoordinateRegion(center: c, span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02))
             return
         }
-        guard let d = try? await Api.raw("track_order2", ["p_token": session.token, "p_order": id]) else { return }
+        guard let d = try? await Api.raw("track_order2", ["p_token": session.token, "p_order": id]) else {
+            if !Task.isCancelled, requestGeneration == trackGeneration { loadFailed = true; if pin != nil { stale = true } }
+            return
+        }
         var o = jsonAny(d) as? [String: Any]
         if o == nil, let a = jsonAny(d) as? [[String: Any]] { o = a.first }
-        guard let t = o else { return }
+        guard let t = o, !Task.isCancelled, requestGeneration == trackGeneration else { return }
+        loadFailed = false
         status = (t["status"] as? String) ?? ""
         driver = (t["driver_name"] as? String) ?? ""
         loaded = true
-        if let la = numOf(t["driver_lat"]), let lo = numOf(t["driver_lng"]) {
+        if let la = numOf(t["driver_lat"]), let lo = numOf(t["driver_lng"]),
+           CLLocationCoordinate2DIsValid(.init(latitude: la, longitude: lo)) {
             let c = CLLocationCoordinate2D(latitude: la, longitude: lo)
+            if pin == nil { region = MKCoordinateRegion(center: c, span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)) }
             pin = Pin(c: c)
-            region = MKCoordinateRegion(center: c, span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02))
             stale = (numOf(t["driver_age_s"]) ?? 0) > 60
-        } else { pin = nil }
+        } else { pin = nil; stale = false }
     }
 }
