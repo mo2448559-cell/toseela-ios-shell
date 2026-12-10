@@ -122,7 +122,7 @@ jobs:
             xcrun simctl io "$UDID" screenshot "shots/$SLUG-dashboard-preview.png"
           done
       - name: Customer mock announcement UI test
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_mock_ui_tests }}
+        if: ${{ github.event_name == 'push' || inputs.run_mock_ui_tests }}
         run: |
           UDID=$(xcrun simctl list devices booted | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
           xcrun simctl uninstall "$UDID" com.toseela.customer || true
