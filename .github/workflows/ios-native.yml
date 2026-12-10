@@ -1,9 +1,15 @@
 name: Native iOS build and simulator screenshots
 on:
   workflow_dispatch:
+    inputs:
+      run_mock_ui_tests:
+        description: Run customer mock announcement UI tests
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [main]
-    paths-ignore: ['shots/**']
+    paths-ignore: ['shots/**', 'README.md', '.github/workflows/ios.yml']
 concurrency:
   group: native-ios-${{ github.ref }}
   cancel-in-progress: true
@@ -12,6 +18,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-26
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Generate project
@@ -19,21 +26,40 @@ jobs:
           brew install xcodegen
           mkdir -p Sources
           cp *.swift Sources/
+          mkdir -p Tests
+          mv Sources/CustomerFlow.swift Tests/
           cp Fonts/*.ttf Sources/
           xcodegen generate
       - name: Build for simulator
         run: |
-          xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || true; mkdir -p shots; grep -E 'error:|BUILD' build.log | head -40 > shots/build.log
+          mkdir -p shots
+          if ! xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1; then
+            grep -E 'error:|BUILD' build.log | head -60 | tee shots/build.log
+            exit 1
+          fi
+          grep -E 'error:|BUILD' build.log | head -60 > shots/build.log
           ls build/Build/Products/Debug-iphonesimulator
+      - name: Build native merchant and driver simulators
+        run: |
+          mkdir -p shots
+          for APP in Merchant Driver; do
+            NAME="Toseela$APP"
+            SLUG=$(echo "$APP" | tr '[:upper:]' '[:lower:]')
+            if ! xcodebuild -project Customer.xcodeproj -scheme "$APP" -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "build-$SLUG" CODE_SIGNING_ALLOWED=NO > "$SLUG-build.log" 2>&1; then
+              grep -E 'error:|BUILD' "$SLUG-build.log" | head -60 | tee "shots/$SLUG-build.log"
+              exit 1
+            fi
+            grep -E 'error:|BUILD' "$SLUG-build.log" | head -60 > "shots/$SLUG-build.log"
+          done
       - name: Run in simulator and screenshot
         run: |
           UDID=$(xcrun simctl list devices available | grep -m1 "iPhone 1[5-6]" | grep -oE '[0-9A-F-]{36}')
           echo "device $UDID"
-          xcrun simctl boot $UDID
-          xcrun simctl bootstatus $UDID -b
+          xcrun simctl boot "$UDID" || true
+          python3 -c 'import subprocess,sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], check=True, timeout=180)' "$UDID"
           xcrun simctl install $UDID build/Build/Products/Debug-iphonesimulator/Toseela.app
           xcrun simctl launch $UDID com.toseela.customer
-          sleep 22
+          sleep 14
           mkdir -p shots
           xcrun simctl io $UDID screenshot shots/customer-home.png
           xcrun simctl terminate $UDID com.toseela.customer
@@ -80,31 +106,48 @@ jobs:
           xcrun simctl launch $UDID com.toseela.customer -startStore "أسواق الندى" -addDemo 1 -showCart 1 -demoCheckout 1 -demoAddrSave 1
           sleep 14
           xcrun simctl io $UDID screenshot shots/customer-addrsave.png
-      - name: Check native operator apps in simulator
+      - name: Screenshot native merchant and driver
         run: |
-          mkdir -p shots
           UDID=$(xcrun simctl list devices booted | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
           for APP in Merchant Driver; do
             NAME="Toseela$APP"
             SLUG=$(echo "$APP" | tr '[:upper:]' '[:lower:]')
-            if ! xcodebuild -project Customer.xcodeproj -scheme "$APP" -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "build-$SLUG" CODE_SIGNING_ALLOWED=NO > "$SLUG-build.log" 2>&1; then
-              grep -E 'error:|BUILD' "$SLUG-build.log" | head -60 | tee "shots/$SLUG-build.log"
-              exit 1
-            fi
-            grep -E 'error:|BUILD' "$SLUG-build.log" | head -60 > "shots/$SLUG-build.log"
             xcrun simctl install "$UDID" "build-$SLUG/Build/Products/Debug-iphonesimulator/$NAME.app"
             xcrun simctl launch "$UDID" "com.toseela.$SLUG"
             sleep 5
             xcrun simctl io "$UDID" screenshot "shots/$SLUG-login.png"
+            xcrun simctl terminate "$UDID" "com.toseela.$SLUG"
+            xcrun simctl launch "$UDID" "com.toseela.$SLUG" --operator-fixture
+            sleep 5
+            xcrun simctl io "$UDID" screenshot "shots/$SLUG-dashboard-preview.png"
           done
-      - name: Build unsigned device IPA
+      - name: Customer mock announcement UI test
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_mock_ui_tests }}
         run: |
-          xcodebuild -project Customer.xcodeproj -scheme Customer -configuration Release -sdk iphoneos -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build-device.log 2>&1 || true
-          grep -E 'error:|BUILD' build-device.log | head -40 > shots/build-device.log
-          mkdir -p Payload && rm -rf Payload/Toseela.app
-          cp -R build-device/Build/Products/Release-iphoneos/Toseela.app Payload/
-          rm -f Toseela.ipa && zip -ry Toseela.ipa Payload
-          ls -la Toseela.ipa
+          UDID=$(xcrun simctl list devices booted | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl uninstall "$UDID" com.toseela.customer || true
+          if ! xcodebuild -project Customer.xcodeproj -scheme CustomerUI -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-ui -parallel-testing-enabled NO -only-testing:CustomerUITests/CustomerFlow/testDismissAnnouncementAndKeepItDismissed test > ui-tests.log 2>&1; then
+            grep -E 'error:|failed|BUILD|TEST' ui-tests.log | tail -70 | tee shots/ui-tests.log
+            exit 1
+          fi
+          grep -E 'error:|failed|BUILD|TEST' ui-tests.log | tail -70 > shots/ui-tests.log
+      - name: Build unsigned device IPAs
+        run: |
+          mkdir -p artifacts shots
+          for APP in Customer Merchant Driver; do
+            SLUG=$(echo "$APP" | tr '[:upper:]' '[:lower:]')
+            NAME="Toseela$APP"
+            if [ "$APP" = Customer ]; then NAME=Toseela; fi
+            if ! xcodebuild -project Customer.xcodeproj -scheme "$APP" -configuration Release -sdk iphoneos -derivedDataPath "build-device-$SLUG" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > "device-$SLUG.log" 2>&1; then
+              grep -E 'error:|BUILD' "device-$SLUG.log" | head -60 | tee "shots/$SLUG-build-device.log"
+              exit 1
+            fi
+            grep -E 'error:|BUILD' "device-$SLUG.log" | head -60 > "shots/$SLUG-build-device.log"
+            mkdir -p Payload
+            cp -R "build-device-$SLUG/Build/Products/Release-iphoneos/$NAME.app" Payload/
+            zip -qry "artifacts/$NAME.ipa" Payload
+            rm -rf Payload
+          done
       - name: Publish screenshots to shots branch
         if: always()
         run: |
@@ -117,6 +160,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Toseela-unsigned-ipa
-          path: Toseela.ipa
+          name: Toseela-unsigned-ipas
+          path: artifacts/*.ipa
           if-no-files-found: warn
