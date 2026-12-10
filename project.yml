@@ -24,3 +24,47 @@ targets:
         CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         CODE_SIGNING_ALLOWED: NO
+  Merchant:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+        includes: [Operator.swift, Api.swift, Theme.swift, '*.ttf']
+    info:
+      path: Merchant-Info.plist
+      properties:
+        CFBundleDisplayName: "توصيله للتجّار"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIAppFonts: [tajawal_regular.ttf, tajawal_bold.ttf, tajawal_medium.ttf]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.toseela.merchant
+        PRODUCT_NAME: ToseelaMerchant
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TOSEELA_MERCHANT"
+        CODE_SIGNING_ALLOWED: NO
+  Driver:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+        includes: [Operator.swift, Api.swift, Theme.swift, '*.ttf']
+    info:
+      path: Driver-Info.plist
+      properties:
+        CFBundleDisplayName: "توصيله للسائقين"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIAppFonts: [tajawal_regular.ttf, tajawal_bold.ttf, tajawal_medium.ttf]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.toseela.driver
+        PRODUCT_NAME: ToseelaDriver
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TOSEELA_DRIVER"
+        CODE_SIGNING_ALLOWED: NO
