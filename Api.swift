@@ -93,15 +93,19 @@ final class Session: ObservableObject {
     func login(phone: String, password: String) async throws {
         let d = try await Api.raw("login", ["p_role": "customer", "p_phone": phone, "p_password": password])
         var s = ""
+        var displayName = ""
         if let o = try? JSONSerialization.jsonObject(with: d, options: .fragmentsAllowed) {
-            if let a = o as? [[String: Any]], let t = a.first?["token"] as? String { s = t }
-            else if let m = o as? [String: Any], let t = m["token"] as? String { s = t }
-            else if let t = o as? String { s = t }
+            let entry = (o as? [[String: Any]])?.first ?? (o as? [String: Any])
+            if let t = entry?["token"] as? String {
+                s = t
+                displayName = ((entry?["profile"] as? [String: Any])?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let t = o as? String { s = t }
         }
         s = s.trimmingCharacters(in: CharacterSet(charactersIn: "\"\n "))
         if s.isEmpty || s == "null" || s == "false" { throw NSError(domain: "api", code: 1, userInfo: [NSLocalizedDescriptionKey: "رقم الجوال أو كلمة المرور غير صحيحة"]) }
-        await MainActor.run { token = s; name = phone }
-        UserDefaults.standard.set(s, forKey: "tok"); UserDefaults.standard.set(phone, forKey: "nm")
+        let greetingName = displayName.isEmpty ? phone : displayName
+        await MainActor.run { token = s; name = greetingName }
+        UserDefaults.standard.set(s, forKey: "tok"); UserDefaults.standard.set(greetingName, forKey: "nm")
     }
     func signup(name n: String, phone p: String, password w: String, address a: String, email e: String) async throws {
         let d = try await Api.raw("signup_customer", ["p_name": n, "p_phone": p, "p_password": w, "p_address": a, "p_email": e.isEmpty ? NSNull() : e])
@@ -125,4 +129,4 @@ struct Order: Decodable, Identifiable {
     let total: Double?
     let items: [OrderItem]?
 }
-let statusText: [String: String] = ["pending": "قيد المراجعة", "received": "تم الاستلام", "accepted": "المتجر يجهّز طلبك", "preparing": "المتجر يجهّز طلبك", "ready": "جاهز، بانتظار المندوب", "picked": "المندوب في الطريق إليك", "delivering": "المندوب في الطريق إليك", "delivered": "تم التوصيل", "cancelled": "ملغي", "canceled": "ملغي", "rejected": "مرفوض"]
+let statusText: [String: String] = ["pending": "قيد المراجعة", "received": "تم الاستلام", "accepted": "المتجر يجهّز طلبك", "preparing": "المتجر يجهّز طلبك", "ready": "جاهز، بانتظار المندوب", "picked": "المندوب في الطريق إليك", "on_way": "المندوب في الطريق إليك", "on_the_way": "المندوب في الطريق إليك", "delivering": "المندوب في الطريق إليك", "delivered": "تم التوصيل", "cancelled": "ملغي", "canceled": "ملغي", "rejected": "مرفوض"]
